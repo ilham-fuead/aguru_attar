@@ -7,8 +7,8 @@
   <title>Aguru Attar MY - Premium Stock & Reference Guide</title>
   
   <!-- CSS Stylesheet -->
-  <script type="module" crossorigin src="./assets/main-CtnG67jx.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/firebase-config-BT0ugkPT.js">
+  <script type="module" crossorigin src="./assets/main-DD_l4PSu.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/firebase-config-DqZQI_Nd.js">
   <link rel="stylesheet" crossorigin href="./assets/firebase-config-CvEs-wZK.css">
 </head>
 <body>
@@ -568,6 +568,13 @@
           <div class="form-group">
             <label class="form-label" id="tx-date-label" for="tx-date">Transaction Date</label>
             <input type="date" id="tx-date" class="form-input" required>
+          </div>
+
+          <div class="form-group" id="tx-batch-group">
+            <label class="form-label" for="tx-batch-select">Restock Batch (Date & Available)</label>
+            <select id="tx-batch-select" class="filter-select" style="width: 100%; border-radius: 8px;" required>
+              <!-- Populated dynamically in app.js -->
+            </select>
           </div>
 
           <div class="form-group">
