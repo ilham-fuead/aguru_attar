@@ -7,8 +7,8 @@
   <title>Aguru Attar MY - Premium Stock & Reference Guide</title>
   
   <!-- CSS Stylesheet -->
-  <script type="module" crossorigin src="./assets/main-CYSGl085.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/firebase-config-Cga-cj2e.js">
+  <script type="module" crossorigin src="./assets/main-CtnG67jx.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/firebase-config-BT0ugkPT.js">
   <link rel="stylesheet" crossorigin href="./assets/firebase-config-CvEs-wZK.css">
 </head>
 <body>
@@ -124,6 +124,7 @@
               <tr>
                 <th style="min-width: 220px;">Attar Name</th>
                 <th>Collection Type</th>
+                <th>Bottle Type</th>
                 <th style="text-align: center; width: 80px;">Size</th>
                 <th style="text-align: center; width: 110px;">PrevStock</th>
                 <th style="text-align: center; width: 110px;">Buy (Restock)</th>
@@ -174,6 +175,7 @@
                     <th>Attar Name</th>
                     <th style="width: 110px;">Size</th>
                     <th style="width: 180px;">Collection Type</th>
+                    <th style="width: 150px;">Bottle Type</th>
                     <th style="width: 120px;">Unit Price (USD)</th>
                     <th style="width: 120px;">Unit Price (MYR)</th>
                     <th style="width: 100px;">Quantity</th>
@@ -364,8 +366,23 @@
           </div>
         </div>
 
+        <!-- Bottle Types Settings Panel -->
+        <h3 class="settings-section-title">3. Bottle Types Management</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px;">
+          Define bottle types available in your inventory. Add custom types to select them in the spreadsheet and restock session forms.
+        </p>
+        <div style="margin-bottom: 30px;">
+          <div id="settings-bottle-types-container" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 15px;">
+            <!-- Render chips dynamically in app.js -->
+          </div>
+          <div style="display: flex; gap: 10px; max-width: 400px;">
+            <input type="text" id="settings-new-bottle-type" class="form-input" placeholder="e.g. Premium Decant, Rollerball">
+            <button type="button" class="btn btn-primary" id="settings-add-bottle-type-btn" style="white-space: nowrap; padding: 0 20px;">+ Add Type</button>
+          </div>
+        </div>
+
         <!-- Danger Zone Reset -->
-        <h3 class="settings-section-title" style="color: var(--color-outofstock-text);">3. Reset / Danger Zone</h3>
+        <h3 class="settings-section-title" style="color: var(--color-outofstock-text);">4. Reset / Danger Zone</h3>
         <div class="danger-zone">
           <p style="font-size:13px; color: var(--color-text-normal); margin-bottom: 15px;">
             Wipe all custom modifications, disconnect Cloud services, and reset the app back to local seed data values.
