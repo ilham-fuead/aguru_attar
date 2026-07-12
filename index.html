@@ -7,7 +7,7 @@
   <title>Aguru Attar MY - Premium Stock & Reference Guide</title>
   
   <!-- CSS Stylesheet -->
-  <script type="module" crossorigin src="./assets/main-CGM6crV-.js"></script>
+  <script type="module" crossorigin src="./assets/main-Dy5wRjWW.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/firebase-config-zgvt7t_p.js">
   <link rel="stylesheet" crossorigin href="./assets/firebase-config-CvEs-wZK.css">
 </head>
@@ -590,6 +590,50 @@
             <button type="submit" class="btn btn-primary" id="transaction-modal-submit">Log Entry</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 8. RESTOCK DETAIL MODAL -->
+  <div class="modal" id="restock-detail-modal">
+    <div class="modal-content" style="max-width: 500px;">
+      <div class="modal-header">
+        <h2 class="modal-title">Restock Session Details</h2>
+        <button class="modal-close" id="restock-detail-close">×</button>
+      </div>
+      
+      <div class="modal-body">
+        <div style="margin-bottom: 20px; padding: 15px; background: rgba(255,255,255,0.03); border: 1px solid rgba(212, 175, 55, 0.15); border-radius: 8px;">
+          <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+            <span style="color: var(--color-text-muted); font-size: 13px;">📅 Restock Date</span>
+            <span id="restock-detail-date" style="font-weight: 600; color: var(--color-gold);">2026-07-01</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+            <span style="color: var(--color-text-muted); font-size: 13px;">Total Cost (Net)</span>
+            <span id="restock-detail-total" style="font-weight: 600; color: var(--color-gold);">$882.00 / RM4318.57</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+            <span style="color: var(--color-text-muted); font-size: 13px;">Original Cost (Subtotal)</span>
+            <span id="restock-detail-original" style="color: var(--color-text-bright);">$1470.00 / RM7197.63</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+            <span style="color: var(--color-text-muted); font-size: 13px;">Discount Applied</span>
+            <span id="restock-detail-discount" style="color: var(--color-text-bright);">40%</span>
+          </div>
+          <div style="display: flex; justify-content: space-between;">
+            <span style="color: var(--color-text-muted); font-size: 13px;">Exchange Rate (MYR to USD)</span>
+            <span id="restock-detail-rate" style="color: var(--color-text-bright); font-family: monospace;">0.2042339473</span>
+          </div>
+        </div>
+
+        <h3 style="font-size: 14px; font-weight: 600; color: var(--color-text-bright); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px;">Acquired Items</h3>
+        <ul class="log-details-list" id="restock-detail-items" style="max-height: 250px; overflow-y: auto; padding-right: 5px;">
+          <!-- Generated dynamically -->
+        </ul>
+
+        <div style="margin-top: 25px; display: flex; justify-content: flex-end;">
+          <button type="button" class="btn" id="restock-detail-close-btn">Close</button>
+        </div>
       </div>
     </div>
   </div>
