@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="A premium, luxurious Attar stock inventory manager and olfactory reference guide. Track stock, sales, and restock logs in real-time.">
+  <title>Aguru Attar MY - Premium Stock & Reference Guide</title>
+  
+  <!-- CSS Stylesheet -->
+  <script type="module" crossorigin src="./assets/main-CYSGl085.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/firebase-config-Cga-cj2e.js">
+  <link rel="stylesheet" crossorigin href="./assets/firebase-config-CvEs-wZK.css">
+</head>
+<body>
+
+  <!-- Premium Header & Navbar -->
+  <header>
+    <div class="logo-section">
+      <div class="logo-icon"></div>
+      <h1>Aguru Attar <span>MY</span></h1>
+    </div>
+    
+    <nav>
+      <button class="nav-tab" data-tab="dashboard" id="nav-btn-dashboard" style="display: none;">Dashboard</button>
+      <button class="nav-tab" data-tab="stock-sheet" id="nav-btn-stock-sheet" style="display: none;">Stock Sheet</button>
+      <button class="nav-tab" data-tab="restock-log" id="nav-btn-restock-log" style="display: none;">Restock Registry</button>
+      <button class="nav-tab" data-tab="reference-guide" id="nav-btn-reference-guide" style="display: none;">Olfactory Guide</button>
+      <button class="nav-tab active" data-tab="cloud-sync" id="nav-btn-cloud-sync">Cloud Sync</button>
+      <button class="nav-tab" data-tab="settings" id="nav-btn-settings" style="display: none;">Settings</button>
+      <a href="visitor.html" class="nav-tab" style="text-decoration: none; border: 1px solid rgba(212, 175, 55, 0.3); color: var(--color-gold); display: inline-block; vertical-align: middle;" target="_blank">👁️ Public Catalog</a>
+    </nav>
+
+    <!-- Firebase Connection Indicator -->
+    <div class="sync-badge" id="app-sync-indicator">
+      <span class="sync-dot" id="sync-status-dot"></span>
+      <span id="sync-status-text">Checking status...</span>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="container">
+
+    <!-- 1. DASHBOARD TAB -->
+    <section id="dashboard-tab" class="tab-content">
+      <div class="dashboard-grid">
+        <div class="stat-card" id="card-variants">
+          <div class="stat-info">
+            <h3>Total SKUs</h3>
+            <span class="value" id="dashboard-variants">0</span>
+          </div>
+          <div class="stat-icon">🧪</div>
+        </div>
+
+        <div class="stat-card success" id="card-instock">
+          <div class="stat-info">
+            <h3>Bottles In-Stock</h3>
+            <span class="value" id="dashboard-instock">0</span>
+          </div>
+          <div class="stat-icon">📦</div>
+        </div>
+
+        <div class="stat-card alert" id="card-alerts">
+          <div class="stat-info">
+            <h3>Out / Low Stock</h3>
+            <span class="value" id="dashboard-alerts">0</span>
+          </div>
+          <div class="stat-icon">⚠️</div>
+        </div>
+
+        <div class="stat-card" id="card-sold">
+          <div class="stat-info">
+            <h3>Bottles Sold</h3>
+            <span class="value" id="dashboard-sold">0</span>
+          </div>
+          <div class="stat-icon">🛍️</div>
+        </div>
+
+        <div class="stat-card" id="card-spent" style="border-left-color: var(--color-gold);">
+          <div class="stat-info">
+            <h3>Acquisition Cost</h3>
+            <span class="value" id="dashboard-spent">$0.00</span>
+          </div>
+          <div class="stat-icon">💰</div>
+        </div>
+      </div>
+
+      <div class="glass-card">
+        <h2 class="section-title">Collection Overview</h2>
+        <div id="dashboard-categories-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 15px;">
+          <!-- Category list dynamically populated -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. STOCK SHEET TAB -->
+    <section id="stock-sheet-tab" class="tab-content">
+      <div class="glass-card">
+        <h2 class="section-title">Inventory Spreadsheet</h2>
+        
+        <!-- Interactive Filters Bar -->
+        <div class="filters-bar">
+          <div class="search-wrapper">
+            <input type="text" id="table-search" class="search-input" placeholder="Search by name, size or collection...">
+          </div>
+          
+          <div class="filter-controls">
+            <select id="table-category-filter" class="filter-select">
+              <option value="all">All Collections</option>
+            </select>
+            
+            <div class="stock-filter-tabs">
+              <button class="stock-filter-btn active" data-status="all">All</button>
+              <button class="stock-filter-btn" data-status="instock">In Stock</button>
+              <button class="stock-filter-btn" data-status="lowstock">Low Stock</button>
+              <button class="stock-filter-btn" data-status="outofstock">Out of Stock</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stock Spreadsheet Grid -->
+        <div class="table-responsive">
+          <table class="stock-table" id="inventory-table">
+            <thead>
+              <tr>
+                <th style="min-width: 220px;">Attar Name</th>
+                <th>Collection Type</th>
+                <th style="text-align: center; width: 80px;">Size</th>
+                <th style="text-align: center; width: 110px;">PrevStock</th>
+                <th style="text-align: center; width: 110px;">Buy (Restock)</th>
+                <th style="text-align: center; width: 90px; color:#3b82f6;">Balance</th>
+                <th style="text-align: center; width: 110px;">Sold</th>
+                <th style="text-align: center; width: 110px;">Personal</th>
+                <th style="text-align: center; width: 130px;">In-stock</th>
+                <th style="text-align: center; width: 130px;">Cost Price (MYR)</th>
+                <th style="text-align: center; width: 130px;">Retail Price (MYR)</th>
+                <th style="text-align: center; width: 130px;">Discount Price (MYR)</th>
+              </tr>
+            </thead>
+            <tbody id="stock-table-body">
+              <!-- Content generated dynamically by app.js -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. RESTOCK LOG TAB -->
+    <section id="restock-log-tab" class="tab-content">
+      <!-- Restock Registry Form -->
+      <div class="glass-card">
+        <h2 class="section-title">New Restock Session</h2>
+        <form id="restock-form">
+          <div style="display: flex; gap: 15px; flex-wrap: wrap; margin-bottom: 15px;">
+            <div class="form-group" style="flex: 1; min-width: 150px;">
+              <label class="form-label" for="restock-date">Restock Date</label>
+              <input type="date" id="restock-date" class="form-input" required>
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 180px;">
+              <label class="form-label" for="restock-exchange-rate">Exchange Rate (MYR to USD)</label>
+              <input type="number" id="restock-exchange-rate" class="form-input" value="0.2042339473" step="any" required>
+            </div>
+            <div class="form-group" style="flex: 1; min-width: 120px;">
+              <label class="form-label" for="restock-discount-percent">Discount %</label>
+              <input type="number" id="restock-discount-percent" class="form-input" value="40" min="0" max="100" required>
+            </div>
+          </div>
+
+          <div style="margin-top: 25px;">
+            <h3 style="font-size: 16px; color: var(--color-gold); margin-bottom: 10px;">Acquired Attars</h3>
+            <div class="table-responsive" style="border: none;">
+              <table class="form-items-table">
+                <thead>
+                  <tr>
+                    <th>Attar Name</th>
+                    <th style="width: 110px;">Size</th>
+                    <th style="width: 180px;">Collection Type</th>
+                    <th style="width: 120px;">Unit Price (USD)</th>
+                    <th style="width: 120px;">Unit Price (MYR)</th>
+                    <th style="width: 100px;">Quantity</th>
+                    <th style="width: 50px; text-align: center;">Remove</th>
+                  </tr>
+                </thead>
+                <tbody id="restock-form-items">
+                  <!-- Row lines added dynamically -->
+                </tbody>
+              </table>
+            </div>
+            
+            <button type="button" class="btn" id="restock-add-item-btn" style="margin-top: 10px;">+ Add Attar</button>
+          </div>
+
+          <!-- Live Financial Summary Card -->
+          <div class="financial-summary-card" id="restock-financial-summary" style="margin-top: 25px; padding: 15px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(212, 175, 55, 0.15); border-radius: 8px;">
+            <h4 style="color: var(--color-gold); margin-bottom: 10px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.5px;">Live Financial Summary</h4>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px;">
+              <div>
+                <div style="font-size: 12px; color: var(--color-text-muted);">Subtotal</div>
+                <div style="font-size: 15px; font-weight: 600; color: var(--color-text-bright);">
+                  <span id="summary-subtotal-usd">$0.00</span> / <span id="summary-subtotal-myr">RM0.00</span>
+                </div>
+              </div>
+              <div>
+                <div style="font-size: 12px; color: var(--color-text-muted);">Discount</div>
+                <div style="font-size: 15px; font-weight: 600; color: var(--color-text-bright);">
+                  <span id="summary-discount-usd">$0.00</span> / <span id="summary-discount-myr">RM0.00</span>
+                </div>
+              </div>
+              <div>
+                <div style="font-size: 12px; color: var(--color-text-muted);">Total Cost</div>
+                <div style="font-size: 16px; font-weight: bold; color: var(--color-gold);">
+                  <span id="summary-total-usd">$0.00</span> / <span id="summary-total-myr">RM0.00</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions" style="margin-top: 20px;">
+            <span style="font-size:14px; color: var(--color-text-muted);">Ensure details match pricing sheet.</span>
+            <button type="submit" class="btn btn-primary" id="restock-submit-btn">Log Restock Session</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Logs & History Sections -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-top: 30px;">
+        <!-- Restock History Log -->
+        <div class="glass-card" style="margin-top: 0; display: flex; flex-direction: column;">
+          <h2 class="section-title">Restock History Logs</h2>
+          <div class="logs-list" id="logs-container" style="flex: 1; max-height: 450px; overflow-y: auto; padding-right: 5px;">
+            <!-- Logs listed dynamically -->
+          </div>
+        </div>
+
+        <!-- Sales History Log -->
+        <div class="glass-card" style="margin-top: 0; display: flex; flex-direction: column;">
+          <h2 class="section-title">Sales Transactions</h2>
+          <div class="logs-list" id="sales-logs-container" style="flex: 1; max-height: 450px; overflow-y: auto; padding-right: 5px;">
+            <!-- Logs listed dynamically -->
+          </div>
+        </div>
+
+        <!-- Personal Withdrawals Log -->
+        <div class="glass-card" style="margin-top: 0; display: flex; flex-direction: column;">
+          <h2 class="section-title">Personal Withdrawals</h2>
+          <div class="logs-list" id="personal-logs-container" style="flex: 1; max-height: 450px; overflow-y: auto; padding-right: 5px;">
+            <!-- Logs listed dynamically -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. OLFACTORY GUIDE TAB -->
+    <section id="reference-guide-tab" class="tab-content">
+      <div class="glass-card">
+        <h2 class="section-title">Olfactory Reference Catalog</h2>
+        <p style="color: var(--color-text-muted); margin-bottom: 25px; font-size:14px;">
+          Explore notes, accords, longevity, and descriptions for each perfume oil in the collection. Click <strong>View Details</strong> to modify notes.
+        </p>
+        
+        <div class="cards-grid" id="reference-cards-grid">
+          <!-- Fragrance cards dynamically rendered -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. CLOUD SYNC TAB -->
+    <section id="cloud-sync-tab" class="tab-content active">
+      <div class="glass-card">
+        <h2 class="section-title">Cloud Sync Configuration</h2>
+        
+        <!-- Firebase Web Config Panel -->
+        <h3 class="settings-section-title">Cloud Sync Setup (Firebase)</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px; line-height: 1.5;">
+          Connect your free Firebase project to sync database records across devices in real time. Leave blank to run entirely in local offline mode (stored in browser memory).
+        </p>
+        
+        <div id="firebase-connect-section" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 15px; margin-bottom: 15px;">
+          <div class="form-group">
+            <label class="form-label">API Key</label>
+            <input type="password" id="fb-apikey" class="form-input" placeholder="AIzaSy...">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Project ID</label>
+            <input type="text" id="fb-projectid" class="form-input" placeholder="project-name-123">
+          </div>
+          <div class="form-group">
+            <label class="form-label">App ID</label>
+            <input type="text" id="fb-appid" class="form-input" placeholder="1:1234:web:abcd">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Auth Domain (Optional)</label>
+            <input type="text" id="fb-authdomain" class="form-input" placeholder="project.firebaseapp.com">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Storage Bucket (Optional)</label>
+            <input type="text" id="fb-storagebucket" class="form-input" placeholder="project.appspot.com">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Messaging Sender ID (Optional)</label>
+            <input type="text" id="fb-messagingsenderid" class="form-input" placeholder="123456789">
+          </div>
+        </div>
+
+        <div style="margin-bottom: 25px;">
+          <button type="button" class="btn btn-primary" id="firebase-connect-btn">Connect Cloud Sync</button>
+          <button type="button" class="btn btn-danger" id="firebase-disconnect-btn" style="display:none; margin-left: 10px;">Disconnect Firebase</button>
+        </div>
+
+        <!-- Authentication Panel -->
+        <div class="auth-box" id="auth-box-container">
+          <h4 style="font-size: 14px; color: var(--color-text-bright); margin-bottom: 10px;">Authentication Protection</h4>
+          
+          <div id="auth-box-unlogged" style="display: none;">
+            <p style="font-size: 12px; color: var(--color-text-muted); margin-bottom: 12px;">
+              Sign in with your Firebase accounts to authorize inventory reads/writes.
+            </p>
+            <form id="settings-auth-form">
+              <div style="display: flex; gap: 15px; flex-wrap: wrap;">
+                <input type="email" id="auth-email" class="form-input" placeholder="name@email.com" style="max-width: 250px;" required>
+                <input type="password" id="auth-password" class="form-input" placeholder="password" style="max-width: 200px;" required>
+                <button type="submit" class="btn" style="padding: 8px 20px;">Log In</button>
+                <button type="button" id="auth-signup-btn" class="btn btn-secondary" style="padding: 8px 20px;">Register Account</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="auth-box-logged" class="auth-state-connected" style="display: none;">
+            <span>Authorized: <strong id="logged-user-email">...</strong></span>
+            <button type="button" id="auth-logout-btn" class="btn btn-danger" style="padding: 5px 15px; font-size: 12px;">Log Out</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. SETTINGS TAB -->
+    <section id="settings-tab" class="tab-content">
+      <div class="glass-card">
+        <h2 class="section-title">Application Settings</h2>
+        
+        <!-- Local Backup Panel -->
+        <h3 class="settings-section-title">1. Backups & Imports</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px;">
+          Download your entire database as a JSON file, or restore data from an existing backup file.
+        </p>
+        <div style="display: flex; gap: 15px; align-items: center; flex-wrap: wrap; margin-bottom: 30px;">
+          <button type="button" class="btn" id="backup-export-btn">⬇️ Export JSON Backup</button>
+          <div>
+            <label class="btn btn-secondary" for="backup-import-file" style="display: inline-block;">
+              ⬆️ Import JSON Backup
+            </label>
+            <input type="file" id="backup-import-file" accept=".json" style="display: none;">
+          </div>
+        </div>
+
+        <!-- Financial Settings Panel -->
+        <h3 class="settings-section-title">2. Pricing & Financials</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px;">
+          Configure markup rates used when establishing retail prices for new perfume variant releases.
+        </p>
+        <div style="max-width: 300px; margin-bottom: 30px;">
+          <div class="form-group">
+            <label class="form-label" for="settings-default-markup">Default Retail Markup %</label>
+            <input type="number" id="settings-default-markup" class="form-input" value="40" min="0" required>
+          </div>
+        </div>
+
+        <!-- Danger Zone Reset -->
+        <h3 class="settings-section-title" style="color: var(--color-outofstock-text);">3. Reset / Danger Zone</h3>
+        <div class="danger-zone">
+          <p style="font-size:13px; color: var(--color-text-normal); margin-bottom: 15px;">
+            Wipe all custom modifications, disconnect Cloud services, and reset the app back to local seed data values.
+          </p>
+          <button type="button" class="btn btn-danger" id="danger-reset-btn">Reset Database Defaults</button>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 6. OLFACTORY NOTES DETAILS & EDITOR MODAL -->
+  <div class="modal" id="notes-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title" id="notes-modal-title">Parisian Musk</h2>
+        <button class="modal-close" id="notes-modal-close">×</button>
+      </div>
+      
+      <div class="modal-body">
+        
+        <!-- A. VIEWING PROFILE MODE -->
+        <div id="modal-profile-view">
+          <!-- Image Carousel Container -->
+          <div class="carousel-container" id="modal-carousel-container" style="display: none; margin-bottom: 20px;">
+            <div class="carousel-track-wrapper" style="overflow: hidden; width: 100%; border-radius: 12px; height: 260px; position: relative; border: 1px solid rgba(212,175,55,0.15); background: rgba(0,0,0,0.3);">
+              <div class="carousel-track" id="modal-carousel-track" style="display: flex; height: 100%; transition: transform 0.3s ease-in-out; width: 100%;">
+                <!-- Images injected here -->
+              </div>
+              <button type="button" class="carousel-arrow prev" id="modal-carousel-prev" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: rgba(0,0,0,0.5); border: 1px solid rgba(212,175,55,0.3); color: var(--color-gold); border-radius: 50%; width: 36px; height: 36px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; z-index: 10;">❮</button>
+              <button type="button" class="carousel-arrow next" id="modal-carousel-next" style="position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: rgba(0,0,0,0.5); border: 1px solid rgba(212,175,55,0.3); color: var(--color-gold); border-radius: 50%; width: 36px; height: 36px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; z-index: 10;">❯</button>
+            </div>
+            <div class="carousel-dots" id="modal-carousel-dots" style="display: flex; justify-content: center; gap: 8px; margin-top: 10px;"></div>
+          </div>
+
+          <p id="modal-desc-view" style="font-style: italic; font-size:14px; line-height: 1.6; margin-bottom: 20px; color: var(--color-text-normal);">
+            Loading description...
+          </p>
+          
+          <h3 style="font-size: 15px; color: var(--color-gold); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px;">Fragrance Pyramid</h3>
+          <div class="pyramid-container">
+            <div class="pyramid-level">
+              <div class="level-icon">🍋</div>
+              <div class="level-info">
+                <div class="level-name">Top Notes</div>
+                <div class="level-notes" id="top-notes-list">Loading...</div>
+              </div>
+            </div>
+            <div class="pyramid-level">
+              <div class="level-icon">🌹</div>
+              <div class="level-info">
+                <div class="level-name">Heart Notes</div>
+                <div class="level-notes" id="heart-notes-list">Loading...</div>
+              </div>
+            </div>
+            <div class="pyramid-level">
+              <div class="level-icon">🪵</div>
+              <div class="level-info">
+                <div class="level-name">Base Notes</div>
+                <div class="level-notes" id="base-notes-list">Loading...</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="profile-meta-grid">
+            <div class="meta-item">
+              <span class="meta-label">Olfactory Family</span>
+              <span class="meta-val" id="modal-family-view">Loading...</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Longevity</span>
+              <span class="meta-val" id="modal-longevity-view">Loading...</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Projection</span>
+              <span class="meta-val" id="modal-projection-view">Loading...</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Recommended Wear</span>
+              <span class="meta-val" id="modal-season-view">Loading...</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- B. EDITING PROFILE MODE (Form inputs) -->
+        <div id="modal-profile-edit" style="display: none;">
+          <div class="form-group">
+            <label class="form-label">Olfactory Family</label>
+            <input type="text" id="edit-profile-family" class="form-input" placeholder="e.g. Woody Musk">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Fragrance Description</label>
+            <textarea id="edit-profile-desc" class="form-input" rows="3" placeholder="Scent stories, reviews or characteristics..." style="resize: vertical;"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Top Notes (comma-separated)</label>
+            <input type="text" id="edit-profile-top" class="form-input" placeholder="e.g. Citrus, Saffron, Rose">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Heart Notes (comma-separated)</label>
+            <input type="text" id="edit-profile-heart" class="form-input" placeholder="e.g. Patchouli, Cedarwood">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Base Notes (comma-separated)</label>
+            <input type="text" id="edit-profile-base" class="form-input" placeholder="e.g. Ambergris, Sandalwood, Musk">
+          </div>
+
+          <div class="profile-meta-grid" style="border: none; padding-top: 0; margin-top: 10px;">
+            <div class="form-group">
+              <label class="form-label">Longevity</label>
+              <select id="edit-profile-longevity" class="filter-select" style="width: 100%; border-radius: 8px;">
+                <option value="Weak">Weak (1-2 hrs)</option>
+                <option value="Moderate">Moderate (3-6 hrs)</option>
+                <option value="Long-lasting">Long-lasting (6-12 hrs)</option>
+                <option value="Eternal">Eternal (12+ hrs)</option>
+              </select>
+            </div>
+            
+            <div class="form-group">
+              <label class="form-label">Projection</label>
+              <select id="edit-profile-projection" class="filter-select" style="width: 100%; border-radius: 8px;">
+                <option value="Intimate">Intimate (Skin scent)</option>
+                <option value="Moderate">Moderate (Arm's length)</option>
+                <option value="Strong">Strong (Sillage trail)</option>
+                <option value="Enormous">Enormous (Room filler)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Best Season / Occasion</label>
+            <input type="text" id="edit-profile-season" class="form-input" placeholder="e.g. Autumn / Winter / Night">
+          </div>
+
+          <div class="form-group" style="border-top: 1px solid rgba(255,255,255,0.05); padding-top: 15px; margin-top: 15px;">
+            <label class="form-label">Fragrance Images (Max 6)</label>
+            <div id="image-upload-preview" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;"></div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <label for="edit-profile-images-input" class="btn btn-secondary" style="display: inline-block; cursor: pointer; padding: 6px 16px; font-size: 13px;">
+                📷 Select Image Files
+              </label>
+              <input type="file" id="edit-profile-images-input" accept="image/*" multiple style="display: none;">
+              <span id="upload-limit-warning" style="font-size: 13px; color: var(--color-text-muted);">0 / 6 uploaded</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top: 25px; display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn" id="profile-edit-btn">✍️ Edit Profile</button>
+          <button type="button" class="btn btn-secondary" id="profile-cancel-btn" style="display: none;">Cancel</button>
+          <button type="button" class="btn btn-primary" id="profile-save-btn" style="display: none;">Save Changes</button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. TRANSACTION & WITHDRAWAL LOG MODAL -->
+  <div class="modal" id="transaction-modal">
+    <div class="modal-content" style="max-width: 450px;">
+      <div class="modal-header">
+        <h2 class="modal-title" id="transaction-modal-title">Log Scent Transaction</h2>
+        <button class="modal-close" id="transaction-modal-close">×</button>
+      </div>
+      
+      <div class="modal-body">
+        <form id="transaction-modal-form">
+          <!-- Hidden Inputs to store context -->
+          <input type="hidden" id="tx-product-name">
+          <input type="hidden" id="tx-product-size">
+          <input type="hidden" id="tx-type"> <!-- "sale" or "personal" -->
+
+          <div style="margin-bottom: 15px; padding: 12px; background: rgba(255,255,255,0.05); border-radius: 8px;">
+            <div style="font-size: 11px; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Selected Attar</div>
+            <div id="tx-product-display" style="font-weight: 600; color: var(--color-gold); font-size: 16px; margin-top: 4px;">Parisian Musk (3ml)</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" id="tx-date-label" for="tx-date">Transaction Date</label>
+            <input type="date" id="tx-date" class="form-input" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="tx-qty">Quantity</label>
+            <input type="number" id="tx-qty" class="form-input" min="1" value="1" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="tx-notes">Notes / Comments</label>
+            <input type="text" id="tx-notes" class="form-input" placeholder="e.g. Gift to friend, customer sale">
+          </div>
+
+          <div style="margin-top: 25px; display: flex; justify-content: flex-end; gap: 10px;">
+            <button type="button" class="btn btn-secondary" id="transaction-modal-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="transaction-modal-submit">Log Entry</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Application JS Modules -->
+
+</body>
+</html>
