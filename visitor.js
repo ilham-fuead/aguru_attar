@@ -304,7 +304,7 @@ function renderCatalog() {
             ${imgHtml}
           </div>
           <div class="product-badge-row">
-            <span class="product-size">${p.size}</span>
+            <span class="product-size">${p.size} • ${p.bottleType || 'Classic'}</span>
             <span class="${badgeClass}">${badgeText}</span>
           </div>
           <h3 class="product-title">${p.name}</h3>

@@ -156,6 +156,23 @@ class FirebaseService {
     });
   }
 
+  // Real-time synchronization of master attars
+  syncMasters(onUpdate, onError) {
+    if (!this.active || !this.db) return null;
+    const colRef = collection(this.db, "masters");
+    return onSnapshot(colRef, (snapshot) => {
+      const masters = [];
+      snapshot.forEach((doc) => {
+        masters.push({ id: doc.id, ...doc.data() });
+      });
+      masters.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+      onUpdate(masters);
+    }, (error) => {
+      console.error("Firestore sync error (masters):", error);
+      if (onError) onError(error);
+    });
+  }
+
   // Real-time synchronization of restock logs
   syncRestocks(onUpdate, onError) {
     if (!this.active || !this.db) return null;
@@ -264,6 +281,21 @@ class FirebaseService {
     await deleteDoc(logRef);
   }
 
+  // Delete restock log
+  async deleteRestockLog(id) {
+    if (!this.active || !this.db) return;
+    const logRef = doc(this.db, "restocks", id);
+    await deleteDoc(logRef);
+  }
+
+  // Save restock log directly
+  async saveRestockLogDirect(log) {
+    if (!this.active || !this.db) return;
+    const logId = log.id || `log_${new Date(log.date).getTime() || Date.now()}`;
+    const logRef = doc(this.db, "restocks", logId);
+    await setDoc(logRef, log);
+  }
+
   // Save multiple products & log in one transaction (Batch Write)
   async saveRestockSession(logEntry, updatedProducts, newProfiles = {}) {
     if (!this.active || !this.db) {
@@ -282,8 +314,7 @@ class FirebaseService {
 
     // 2. Set or update products
     updatedProducts.forEach(product => {
-      // Product doc key is Name_Size (safe for Firestore doc IDs)
-      const docKey = `${product.name.replace(/\s+/g, "_")}_${product.size}`;
+      const docKey = product.id || `${product.name.replace(/\s+/g, "_")}_${product.size}`;
       const prodRef = doc(this.db, "products", docKey);
       batch.set(prodRef, product);
     });
@@ -300,7 +331,7 @@ class FirebaseService {
   // Save single product
   async saveProduct(product) {
     if (!this.active || !this.db) return;
-    const docKey = `${product.name.replace(/\s+/g, "_")}_${product.size}`;
+    const docKey = product.id || `${product.name.replace(/\s+/g, "_")}_${product.size}`;
     const prodRef = doc(this.db, "products", docKey);
     await setDoc(prodRef, product);
   }
@@ -308,9 +339,23 @@ class FirebaseService {
   // Delete product
   async deleteProduct(product) {
     if (!this.active || !this.db) return;
-    const docKey = `${product.name.replace(/\s+/g, "_")}_${product.size}`;
+    const docKey = product.id || `${product.name.replace(/\s+/g, "_")}_${product.size}`;
     const prodRef = doc(this.db, "products", docKey);
     await deleteDoc(prodRef);
+  }
+
+  // Save single master attar
+  async saveMaster(master) {
+    if (!this.active || !this.db) return;
+    const docRef = doc(this.db, "masters", master.id);
+    await setDoc(docRef, master);
+  }
+
+  // Delete master attar
+  async deleteMaster(id) {
+    if (!this.active || !this.db) return;
+    const docRef = doc(this.db, "masters", id);
+    await deleteDoc(docRef);
   }
 
   // Save profile

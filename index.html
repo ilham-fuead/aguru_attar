@@ -21,6 +21,7 @@
     <nav>
       <button class="nav-tab" data-tab="dashboard" id="nav-btn-dashboard" style="display: none;">Dashboard</button>
       <button class="nav-tab" data-tab="stock-sheet" id="nav-btn-stock-sheet" style="display: none;">Stock Sheet</button>
+      <button class="nav-tab" data-tab="release-management" id="nav-btn-release-management" style="display: none;">Release Builder</button>
       <button class="nav-tab" data-tab="restock-log" id="nav-btn-restock-log" style="display: none;">Restock Registry</button>
       <button class="nav-tab" data-tab="reference-guide" id="nav-btn-reference-guide" style="display: none;">Olfactory Guide</button>
       <button class="nav-tab active" data-tab="cloud-sync" id="nav-btn-cloud-sync">Cloud Sync</button>
@@ -122,14 +123,14 @@
               <tr>
                 <th style="min-width: 220px;">Attar Name</th>
                 <th>Collection Type</th>
+                <th>Bottle Type</th>
                 <th style="text-align: center; width: 80px;">Size</th>
-                <th style="text-align: center; width: 110px;">PrevStock</th>
-                <th style="text-align: center; width: 110px;">Buy (Restock)</th>
-                <th style="text-align: center; width: 90px; color:#3b82f6;">Balance</th>
+                <th style="text-align: center; width: 130px;">Acquired (Qty)</th>
                 <th style="text-align: center; width: 110px;">Sold</th>
                 <th style="text-align: center; width: 110px;">Personal</th>
                 <th style="text-align: center; width: 130px;">In-stock</th>
-                <th style="text-align: center; width: 130px;">Cost Price (MYR)</th>
+                <th style="text-align: center; width: 130px;">Unit Price (USD)</th>
+                <th style="text-align: center; width: 130px;">Unit Price (RM)</th>
                 <th style="text-align: center; width: 130px;">Retail Price (MYR)</th>
                 <th style="text-align: center; width: 130px;">Discount Price (MYR)</th>
               </tr>
@@ -169,9 +170,10 @@
               <table class="form-items-table">
                 <thead>
                   <tr>
-                    <th>Attar Name</th>
-                    <th style="width: 110px;">Size</th>
-                    <th style="width: 180px;">Collection Type</th>
+                    <th>Select Variant Attar</th>
+                    <th style="width: 100px;">Size</th>
+                    <th style="width: 150px;">Collection Type</th>
+                    <th style="width: 130px;">Bottle Type</th>
                     <th style="width: 120px;">Unit Price (USD)</th>
                     <th style="width: 120px;">Unit Price (MYR)</th>
                     <th style="width: 100px;">Quantity</th>
@@ -261,6 +263,160 @@
       </div>
     </section>
 
+    <!-- 4.1. RELEASE BUILDER TAB -->
+    <section id="release-management-tab" class="tab-content">
+      <div class="release-grid">
+        <!-- Left Column: Base/Master Attar Builder -->
+        <div class="glass-card">
+          <h2 class="section-title">Create Master Attar</h2>
+          <form id="master-builder-form">
+            <div class="form-group">
+              <label class="form-label" for="master-name">Attar Name</label>
+              <input type="text" id="master-name" class="form-input" placeholder="e.g. Royal Musk Rose" required>
+            </div>
+            
+            <div class="form-group">
+              <label class="form-label" for="master-collection-selector">Collection</label>
+              <select id="master-collection-selector" class="filter-select" style="width: 100%; border-radius: 8px;" required>
+                <!-- Populated dynamically in app.js -->
+              </select>
+              <input type="text" id="master-collection-input" class="form-input" placeholder="Enter New Collection Name" style="display: none; margin-top: 8px;">
+            </div>
+
+            <!-- Profile Info integrated directly for premium experience -->
+            <h3 class="settings-section-title" style="margin-top: 25px; margin-bottom: 10px; font-size: 15px; color: var(--color-gold);">Olfactory Profile (Optional)</h3>
+            
+            <div class="form-group">
+              <label class="form-label" for="master-family">Olfactory Family</label>
+              <input type="text" id="master-family" class="form-input" placeholder="e.g. Woody Floral Musky">
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="master-description">Fragrance Description</label>
+              <textarea id="master-description" class="form-input" rows="3" placeholder="Scent notes, history, or olfactory descriptions..." style="resize: vertical;"></textarea>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+              <div class="form-group">
+                <label class="form-label" for="master-top">Top Notes</label>
+                <input type="text" id="master-top" class="form-input" placeholder="Citrus, Rose">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="master-heart">Heart Notes</label>
+                <input type="text" id="master-heart" class="form-input" placeholder="Jasmine, Patchouli">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="master-base">Base Notes</label>
+                <input type="text" id="master-base" class="form-input" placeholder="Sandalwood, Amber">
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+              <div class="form-group">
+                <label class="form-label" for="master-longevity">Longevity</label>
+                <select id="master-longevity" class="filter-select" style="width: 100%; border-radius: 8px;">
+                  <option value="Weak">Weak (1-2 hrs)</option>
+                  <option value="Moderate" selected>Moderate (3-6 hrs)</option>
+                  <option value="Long-lasting">Long-lasting (6-12 hrs)</option>
+                  <option value="Eternal">Eternal (12+ hrs)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="master-projection">Projection</label>
+                <select id="master-projection" class="filter-select" style="width: 100%; border-radius: 8px;">
+                  <option value="Intimate">Intimate (Skin scent)</option>
+                  <option value="Moderate" selected>Moderate (Arm length)</option>
+                  <option value="Strong">Strong (Sillage trail)</option>
+                  <option value="Enormous">Enormous (Room filler)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="master-season">Best Season / Occasion</label>
+              <input type="text" id="master-season" class="form-input" placeholder="e.g. Spring / Summer / Daytime">
+            </div>
+
+            <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn btn-primary" id="master-submit-btn">Create Master Attar</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Right Column: Variant Builder for Selected Base Attar -->
+        <div class="glass-card">
+          <h2 class="section-title">Variant Releases</h2>
+          <div class="form-group">
+            <label class="form-label" for="variant-master-select">Select Base Attar</label>
+            <select id="variant-master-select" class="filter-select" style="width: 100%; border-radius: 8px;" required>
+              <option value="">-- Choose Base Attar --</option>
+            </select>
+          </div>
+
+          <!-- Selected Base Attar Info & Existing Variants -->
+          <div id="selected-master-info-container" style="display: none; margin-top: 15px;">
+            <div style="background: rgba(212, 175, 55, 0.05); border: 1px solid rgba(212, 175, 55, 0.15); border-radius: 8px; padding: 15px; margin-bottom: 20px;">
+              <div style="font-size: 11px; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Active Collection</div>
+              <div id="selected-master-col" style="font-weight: 600; color: var(--color-gold); font-size: 16px; margin-top: 4px;">Elixirs</div>
+              <div id="selected-master-notes" style="font-size: 13px; color: var(--color-text-normal); margin-top: 8px; font-style: italic;">No profile configured yet.</div>
+            </div>
+
+            <h3 style="font-size: 15px; color: var(--color-text-bright); margin-bottom: 10px; font-weight: 600;">Existing Variants</h3>
+            <div class="table-responsive" style="margin-bottom: 25px; max-height: 180px; overflow-y: auto;">
+              <table class="stock-table" style="font-size: 12px;">
+                <thead>
+                  <tr>
+                    <th>Size</th>
+                    <th>Bottle Type</th>
+                    <th>Retail Price</th>
+                    <th>USD Cost</th>
+                    <th>In-Stock</th>
+                    <th style="text-align: center; width: 80px;">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="existing-variants-tbody">
+                  <!-- Injected dynamically in app.js -->
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Variant Add Form -->
+            <h3 style="font-size: 15px; color: var(--color-gold); margin-bottom: 10px; font-weight: 600; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 15px;">Add Variant Release</h3>
+            <form id="variant-builder-form">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
+                <div class="form-group" style="margin-bottom: 0;">
+                  <label class="form-label" for="variant-size-selector">Size</label>
+                  <select id="variant-size-selector" class="filter-select" style="width: 100%; border-radius: 8px;" required>
+                    <option value="2ml">2ml</option>
+                    <option value="3ml" selected>3ml</option>
+                    <option value="6ml">6ml</option>
+                    <option value="12ml">12ml</option>
+                    <option value="__CUSTOM__">Custom Size...</option>
+                  </select>
+                  <input type="text" id="variant-size-input" class="form-input" placeholder="e.g. 5ml" style="display: none; margin-top: 8px;">
+                </div>
+                <div class="form-group" style="margin-bottom: 0;">
+                  <label class="form-label" for="variant-bottle-selector">Bottle Type</label>
+                  <select id="variant-bottle-selector" class="filter-select" style="width: 100%; border-radius: 8px;" required>
+                    <!-- Populated dynamically in app.js -->
+                  </select>
+                </div>
+              </div>
+
+
+              <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
+                <button type="submit" class="btn" style="border-color: var(--color-gold); color: var(--color-gold);">Create Variant SKU</button>
+              </div>
+            </form>
+          </div>
+          
+          <div id="no-master-selected-placeholder" style="text-align: center; color: var(--color-text-muted); padding: 40px 20px;">
+            Please select a base attar to view and build variant releases.
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- 5. CLOUD SYNC TAB -->
     <section id="cloud-sync-tab" class="tab-content active">
       <div class="glass-card">
@@ -326,6 +482,24 @@
             <span>Authorized: <strong id="logged-user-email">...</strong></span>
             <button type="button" id="auth-logout-btn" class="btn btn-danger" style="padding: 5px 15px; font-size: 12px;">Log Out</button>
           </div>
+
+          <!-- Local Passcode Protection Panel -->
+          <div id="auth-box-local" style="display: none;">
+            <p style="font-size: 12px; color: var(--color-text-muted); margin-bottom: 12px;">
+              Enter your local passcode to access the admin features of this portal.
+            </p>
+            <form id="settings-local-auth-form">
+              <div style="display: flex; gap: 15px; flex-wrap: wrap;">
+                <input type="password" id="local-passcode-input" class="form-input" placeholder="Passcode" style="max-width: 250px;" required>
+                <button type="submit" class="btn" style="padding: 8px 20px;">Unlock</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="auth-box-local-logged" class="auth-state-connected" style="display: none;">
+            <span>Unlocked Local Mode</span>
+            <button type="button" id="auth-local-logout-btn" class="btn btn-danger" style="padding: 5px 15px; font-size: 12px;">Lock Portal</button>
+          </div>
         </div>
       </div>
     </section>
@@ -362,8 +536,36 @@
           </div>
         </div>
 
+        <!-- Bottle Types Settings Panel -->
+        <h3 class="settings-section-title">3. Bottle Types Management</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px;">
+          Define bottle types available in your inventory. Add custom types to select them in the spreadsheet and restock session forms.
+        </p>
+        <div style="margin-bottom: 30px;">
+          <div id="settings-bottle-types-container" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 15px;">
+            <!-- Render chips dynamically in app.js -->
+          </div>
+          <div style="display: flex; gap: 10px; max-width: 400px;">
+            <input type="text" id="settings-new-bottle-type" class="form-input" placeholder="e.g. Premium Decant, Rollerball">
+            <button type="button" class="btn btn-primary" id="settings-add-bottle-type-btn" style="white-space: nowrap; padding: 0 20px;">+ Add Type</button>
+          </div>
+        </div>
+
+        <!-- Passcode Settings Panel -->
+        <h3 class="settings-section-title">4. Local Passcode Security</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px;">
+          Update the passcode required to access admin features when Firebase is disconnected.
+        </p>
+        <div style="max-width: 400px; margin-bottom: 30px; display: flex; gap: 15px; align-items: flex-end;">
+          <div class="form-group" style="margin-bottom: 0; flex: 1;">
+            <label class="form-label" for="settings-local-passcode">New Local Passcode</label>
+            <input type="password" id="settings-local-passcode" class="form-input" placeholder="Enter new passcode">
+          </div>
+          <button type="button" class="btn" id="settings-save-passcode-btn" style="height: var(--input-height);">Save Passcode</button>
+        </div>
+
         <!-- Danger Zone Reset -->
-        <h3 class="settings-section-title" style="color: var(--color-outofstock-text);">3. Reset / Danger Zone</h3>
+        <h3 class="settings-section-title" style="color: var(--color-outofstock-text);">5. Reset / Danger Zone</h3>
         <div class="danger-zone">
           <p style="font-size:13px; color: var(--color-text-normal); margin-bottom: 15px;">
             Wipe all custom modifications, disconnect Cloud services, and reset the app back to local seed data values.
@@ -551,6 +753,13 @@
             <input type="date" id="tx-date" class="form-input" required>
           </div>
 
+          <div class="form-group" id="tx-batch-group">
+            <label class="form-label" for="tx-batch-select">Restock Batch (Date & Available)</label>
+            <select id="tx-batch-select" class="filter-select" style="width: 100%; border-radius: 8px;" required>
+              <!-- Populated dynamically in app.js -->
+            </select>
+          </div>
+
           <div class="form-group">
             <label class="form-label" for="tx-qty">Quantity</label>
             <input type="number" id="tx-qty" class="form-input" min="1" value="1" required>
@@ -566,6 +775,101 @@
             <button type="submit" class="btn btn-primary" id="transaction-modal-submit">Log Entry</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 8. RESTOCK DETAIL MODAL -->
+  <div class="modal" id="restock-detail-modal">
+    <div class="modal-content" style="max-width: 500px;">
+      <div class="modal-header">
+        <h2 class="modal-title">Restock Session Details</h2>
+        <button class="modal-close" id="restock-detail-close">×</button>
+      </div>
+      
+      <div class="modal-body">
+        <!-- View Mode Panel -->
+        <div id="restock-detail-view-mode">
+          <div style="margin-bottom: 20px; padding: 15px; background: rgba(255,255,255,0.03); border: 1px solid rgba(212, 175, 55, 0.15); border-radius: 8px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--color-text-muted); font-size: 13px;">📅 Restock Date</span>
+              <span id="restock-detail-date" style="font-weight: 600; color: var(--color-gold);">2026-07-01</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--color-text-muted); font-size: 13px;">Total Cost (Net)</span>
+              <span id="restock-detail-total" style="font-weight: 600; color: var(--color-gold);">$882.00 / RM4318.57</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--color-text-muted); font-size: 13px;">Original Cost (Subtotal)</span>
+              <span id="restock-detail-original" style="color: var(--color-text-bright);">$1470.00 / RM7197.63</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: var(--color-text-muted); font-size: 13px;">Discount Applied</span>
+              <span id="restock-detail-discount" style="color: var(--color-text-bright);">40%</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span style="color: var(--color-text-muted); font-size: 13px;">Exchange Rate (MYR to USD)</span>
+              <span id="restock-detail-rate" style="color: var(--color-text-bright); font-family: monospace;">0.2042339473</span>
+            </div>
+          </div>
+
+          <h3 style="font-size: 14px; font-weight: 600; color: var(--color-text-bright); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px;">Acquired Items</h3>
+          <ul class="log-details-list" id="restock-detail-items" style="max-height: 250px; overflow-y: auto; padding-right: 5px; margin-bottom: 0;">
+            <!-- Generated dynamically -->
+          </ul>
+
+          <div style="margin-top: 25px; display: flex; justify-content: space-between; align-items: center;">
+            <button type="button" class="btn btn-secondary" id="restock-detail-edit-btn">✏️ Edit Session</button>
+            <button type="button" class="btn" id="restock-detail-close-btn">Close</button>
+          </div>
+        </div>
+
+        <!-- Edit Mode Panel -->
+        <div id="restock-detail-edit-mode" style="display: none;">
+          <form id="restock-detail-edit-form">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 11px;">Restock Date</label>
+                <input type="date" id="restock-detail-edit-date" class="form-input" required>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" style="font-size: 11px;">Discount %</label>
+                <input type="number" id="restock-detail-edit-discount" class="form-input" min="0" max="100" required>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom: 15px;">
+              <label class="form-label" style="font-size: 11px;">Exchange Rate (MYR to USD)</label>
+              <input type="number" id="restock-detail-edit-rate" class="form-input" step="any" required>
+            </div>
+
+            <h3 style="font-size: 14px; font-weight: 600; color: var(--color-text-bright); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px;">Acquired Items</h3>
+            
+            <div style="max-height: 220px; overflow-y: auto; padding-right: 5px; margin-bottom: 15px; border: 1px solid rgba(255,255,255,0.05); border-radius: 6px; padding: 10px; background: rgba(0,0,0,0.1);">
+              <table class="form-items-table" style="font-size: 11px; width: 100%;">
+                <thead>
+                  <tr>
+                    <th>Attar Name</th>
+                    <th style="width: 70px;">Size</th>
+                    <th style="width: 100px;">Collection</th>
+                    <th style="width: 70px;">Bottle</th>
+                    <th style="width: 75px;">Price ($)</th>
+                    <th style="width: 55px;">Qty</th>
+                    <th style="width: 30px; text-align: center;"></th>
+                  </tr>
+                </thead>
+                <tbody id="restock-detail-edit-items-body">
+                  <!-- Generated dynamically -->
+                </tbody>
+              </table>
+              <button type="button" class="btn btn-secondary" id="restock-detail-edit-add-row" style="margin-top: 10px; font-size: 11px; padding: 5px 10px;">+ Add Attar</button>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 20px;">
+              <button type="button" class="btn btn-secondary" id="restock-detail-edit-cancel" style="padding: 8px 15px;">Cancel</button>
+              <button type="submit" class="btn btn-primary" id="restock-detail-edit-save" style="padding: 8px 20px;">Save Changes</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   </div>

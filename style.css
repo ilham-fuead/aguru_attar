@@ -1212,3 +1212,42 @@ nav {
   background: #dc2626;
   transform: scale(1.1);
 }
+
+/* --- Release Builder Layout --- */
+.release-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 25px;
+  align-items: start;
+  margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .release-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.release-grid .glass-card {
+  margin-bottom: 0;
+}
+
+#selected-master-info-container {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* Adjust table layouts in builder tab */
+.release-grid table.stock-table th {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.release-grid table.stock-table td {
+  padding: 8px 12px;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+#master-builder-form textarea {
+  font-family: inherit;
+}
