@@ -4,13 +4,25 @@
 import "./data.js";
 import firebaseService from "./firebase-config.js";
 
+// v6 — schema split: settings/business, settings/catalog, settings/auth; plus
+// collections & bottleTypes as first-class entities. profiles keyed by masterId.
 let state = {
+  // Entity collections
   products: [],
+  masters: [],
   restockLogs: [],
-  profiles: {},
+  profiles: {},          // keyed by masterId (v6) — was: by name in v5
   transactions: [],
   withdrawals: [],
+  collections: [],       // NEW (v6)
+  bottleTypes: [],       // NEW (v6)
+  // Settings — split into three focused docs
+  settingsBusiness: { defaultMarkup: 40, defaultCurrency: "MYR", taxRate: 0 },
+  settingsCatalog:  { defaultBottleTypeId: "classic", defaultCollectionId: "elixirs", sizeOptions: ["2ml", "3ml", "6ml", "12ml"] },
+  settingsAuth:     { localPasscode: "admin123", sessionTimeoutMin: 60, requireAuthFor: ["settings", "release-management"] },
+  // Legacy single-doc bag — kept around for the v5→v6 migration window only.
   settings: { defaultMarkup: 40, bottleTypes: ["Voyage", "Classic", "Luxury"], localPasscode: "admin123" },
+  // Local session
   localUnlocked: sessionStorage.getItem("local_unlocked") === "true"
 };
 
@@ -99,17 +111,172 @@ function switchTab(tabId) {
 }
 
 // --- Data Loading & Syncing ---
+// SCHEMA_VERSION comes from data.js (currently "v6").
+// Bumping it forces a re-seed of local data; migration logic in migrateV5toV6
+// runs once on the transition to upgrade the v5 shape in-place.
+const SCHEMA_VERSION = window.SCHEMA_VERSION || "v6";
+const LS_VERSION_KEY = "attar_schema_version";
+
+function migrateV5toV6() {
+  // Idempotent — safe to call multiple times.
+  const stamp = (e, isNew = true) => {
+    const now = new Date().toISOString();
+    if (!e) return e;
+    if (isNew) {
+      e.createdAt = e.createdAt || now;
+      e.createdBy = e.createdBy || "local";
+    }
+    e.updatedAt = e.updatedAt || now;
+    e.updatedBy = e.updatedBy || "local";
+    e.deletedAt = e.deletedAt ?? null;
+    return e;
+  };
+
+  // 1) Migrate masters: string "collection" → "collectionId"
+  const collectionNameToId = {
+    "Elixirs":        "elixirs",
+    "Heritage Line":  "heritage_line"
+  };
+  state.masters.forEach(m => {
+    if (m.collection && !m.collectionId) {
+      m.collectionId = collectionNameToId[m.collection] || slugify(m.collection);
+    }
+    stamp(m);
+  });
+
+  // 2) Migrate products: prevStock→openingStock, collection→collectionId, bottleType→bottleTypeId
+  const bottleTypeNameToId = {
+    "Voyage":  "voyage",
+    "Classic": "classic",
+    "Luxury":  "luxury"
+  };
+  state.products.forEach(p => {
+    if (p.prevStock !== undefined && p.openingStock === undefined) {
+      p.openingStock = Number(p.prevStock) || 0;
+    }
+    // Drop the per-variant counters — they are derived from logs.
+    delete p.prevStock;
+    delete p.buy;
+    delete p.sold;
+    delete p.personal;
+
+    if (p.collection && !p.collectionId) {
+      p.collectionId = collectionNameToId[p.collection] || slugify(p.collection);
+    }
+    if (p.bottleType && !p.bottleTypeId) {
+      p.bottleTypeId = bottleTypeNameToId[p.bottleType] || slugify(p.bottleType);
+    }
+    stamp(p);
+  });
+
+  // 3) Re-key profiles by masterId
+  const newProfiles = {};
+  state.masters.forEach(m => {
+    if (state.profiles[m.name]) {
+      newProfiles[m.id] = state.profiles[m.name];
+    }
+  });
+  state.profiles = newProfiles;
+
+  // 4) Migrate restock log items
+  state.restockLogs.forEach(log => {
+    (log.items || []).forEach(it => {
+      if (it.variantId) {
+        const p = state.products.find(pp => pp.id === it.variantId);
+        if (p) {
+          it.masterId = it.masterId || p.masterId;
+          it.collectionId = it.collectionId || p.collectionId;
+          it.bottleTypeId = it.bottleTypeId || p.bottleTypeId;
+        }
+      } else {
+        const p = state.products.find(pp =>
+          pp.name.toLowerCase() === it.name.toLowerCase() && pp.size === it.size
+        );
+        if (p) {
+          it.variantId = it.variantId || p.id;
+          it.masterId = it.masterId || p.masterId;
+          it.collectionId = it.collectionId || p.collectionId;
+          it.bottleTypeId = it.bottleTypeId || p.bottleTypeId;
+        }
+      }
+    });
+    stamp(log);
+  });
+
+  // 5) Migrate transactions & withdrawals: add variantId, masterId, collectionId
+  [...state.transactions, ...state.withdrawals].forEach(entry => {
+    if (!entry.variantId) {
+      const p = state.products.find(pp =>
+        pp.name.toLowerCase() === entry.name.toLowerCase() && pp.size === entry.size
+      );
+      if (p) {
+        entry.variantId = p.id;
+        entry.masterId = p.masterId;
+        entry.collectionId = p.collectionId;
+      }
+    }
+    stamp(entry);
+  });
+
+  // 6) Split the legacy settings bag
+  if (state.settings && !state.settingsBusiness.defaultMarkup) {
+    state.settingsBusiness = {
+      ...state.settingsBusiness,
+      defaultMarkup: state.settings.defaultMarkup ?? 40
+    };
+  }
+  if (state.settings && state.settings.bottleTypes) {
+    state.settingsCatalog = { ...state.settingsCatalog };
+  }
+  if (state.settings && state.settings.localPasscode) {
+    state.settingsAuth = { ...state.settingsAuth, localPasscode: state.settings.localPasscode };
+  }
+}
+
+function slugify(s) {
+  return String(s || "").toLowerCase().trim().replace(/\s+/g, "_").replace(/[^a-z0-9_]/g, "");
+}
+
+function ensureCollectionsAndBottleTypes() {
+  // Make sure state.collections and state.bottleTypes are populated.
+  if (!state.collections || state.collections.length === 0) {
+    state.collections = [...window.DEFAULT_COLLECTIONS];
+  }
+  if (!state.bottleTypes || state.bottleTypes.length === 0) {
+    state.bottleTypes = [...window.DEFAULT_BOTTLE_TYPES];
+  }
+  // Make sure every product has a known collectionId/bottleTypeId — fall back to defaults.
+  const defaultCol = state.collections[0]?.id || "elixirs";
+  const defaultBt  = state.bottleTypes[0]?.id || "classic";
+  state.products.forEach(p => {
+    if (!p.collectionId || !state.collections.find(c => c.id === p.collectionId)) p.collectionId = defaultCol;
+    if (!p.bottleTypeId || !state.bottleTypes.find(b => b.id === p.bottleTypeId))  p.bottleTypeId  = defaultBt;
+  });
+}
+
 function loadData() {
-  // Clear old data version and repopulate with Elixirs & Heritage line if not done
-  if (localStorage.getItem("attar_reseeded_v5") !== "true") {
-    console.log("Reseed database to Version 5 (Master/Variant model)...");
-    localStorage.removeItem("attar_masters");
-    localStorage.removeItem("attar_products");
-    localStorage.removeItem("attar_profiles");
-    localStorage.removeItem("attar_restocks");
-    localStorage.removeItem("attar_transactions");
-    localStorage.removeItem("attar_withdrawals");
-    localStorage.setItem("attar_reseeded_v5", "true");
+  // Bump the schema version if needed. We DON'T nuke local data — migrateV5toV6
+  // upgrades it in place. If a user wants a clean slate, "Reset to demo" in
+  // settings still works.
+  const currentLocal = localStorage.getItem(LS_VERSION_KEY);
+  if (currentLocal !== SCHEMA_VERSION) {
+    console.log(`[schema] Local data is at ${currentLocal || "none"}, app expects ${SCHEMA_VERSION}.`);
+    // Pre-load legacy v5 data first so migrateV5toV6 can transform it.
+    loadLocalDataRaw();
+    try {
+      migrateV5toV6();
+    } catch (e) {
+      console.error("[schema] Migration failed; falling back to fresh seed.", e);
+      // Hard reset path — wipe and re-seed
+      ["attar_masters","attar_products","attar_profiles","attar_restocks",
+       "attar_transactions","attar_withdrawals","attar_settings",
+       "attar_collections","attar_bottle_types",
+       "attar_settings_business","attar_settings_catalog","attar_settings_auth"
+      ].forEach(k => localStorage.removeItem(k));
+      loadLocalDataRaw();
+    }
+    persistAllLocal();
+    localStorage.setItem(LS_VERSION_KEY, SCHEMA_VERSION);
   }
 
   if (!firebaseService.active) {
@@ -117,117 +284,42 @@ function loadData() {
   }
 }
 
+function loadLocalDataRaw() {
+  // Low-level loader — bypasses migration. Used by both the normal path and the
+  // migration step itself. Reads each LS key into state if present, else leaves
+  // whatever was already in state (typically a fresh default seed).
+  const get = (key) => {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; }
+    catch { return null; }
+  };
+  if (!state.masters || state.masters.length === 0)      state.masters      = get("attar_masters")      || [...window.DEFAULT_ATTAR_MASTERS];
+  if (!state.products || state.products.length === 0)    state.products     = get("attar_products")     || [...window.DEFAULT_ATTAR_PRODUCTS];
+  if (!state.restockLogs || state.restockLogs.length === 0) state.restockLogs = get("attar_restocks")     || [...window.DEFAULT_RESTOCK_LOGS];
+  if (!state.profiles || Object.keys(state.profiles).length === 0) state.profiles = get("attar_profiles") || { ...window.DEFAULT_ATTAR_PROFILES };
+  if (!state.transactions)   state.transactions   = get("attar_transactions")   || [];
+  if (!state.withdrawals)    state.withdrawals    = get("attar_withdrawals")    || [];
+  if (!state.collections || state.collections.length === 0)   state.collections   = get("attar_collections")   || [...window.DEFAULT_COLLECTIONS];
+  if (!state.bottleTypes || state.bottleTypes.length === 0)   state.bottleTypes   = get("attar_bottle_types")  || [...window.DEFAULT_BOTTLE_TYPES];
+  if (!state.settingsBusiness || Object.keys(state.settingsBusiness).length === 0)
+    state.settingsBusiness = get("attar_settings_business") || { ...window.DEFAULT_SETTINGS_BUSINESS };
+  if (!state.settingsCatalog  || Object.keys(state.settingsCatalog).length === 0)
+    state.settingsCatalog  = get("attar_settings_catalog")  || { ...window.DEFAULT_SETTINGS_CATALOG  };
+  if (!state.settingsAuth     || Object.keys(state.settingsAuth).length === 0)
+    state.settingsAuth     = get("attar_settings_auth")     || { ...window.DEFAULT_SETTINGS_AUTH     };
+  // Legacy single-doc bag — only used as a temporary bridge during the migration.
+  if (!state.settings) state.settings = get("attar_settings") || { defaultMarkup: state.settingsBusiness.defaultMarkup, bottleTypes: state.bottleTypes.map(b => b.name), localPasscode: state.settingsAuth.localPasscode };
+}
+
 function loadLocalData() {
   console.log("Loading data from local storage...");
-  
-  // Load masters
-  const localMasters = localStorage.getItem("attar_masters");
-  if (localMasters) {
-    state.masters = JSON.parse(localMasters);
-  } else {
-    state.masters = [...window.DEFAULT_ATTAR_MASTERS];
-    localStorage.setItem("attar_masters", JSON.stringify(state.masters));
-  }
+  loadLocalDataRaw();
+  ensureCollectionsAndBottleTypes();
 
-  // Load products
-  const localProducts = localStorage.getItem("attar_products");
-  if (localProducts) {
-    state.products = JSON.parse(localProducts);
-  } else {
-    // Seed default
-    state.products = [...window.DEFAULT_ATTAR_PRODUCTS];
-    localStorage.setItem("attar_products", JSON.stringify(state.products));
-  }
-
-  // Load restocks
-  const localRestocks = localStorage.getItem("attar_restocks");
-  if (localRestocks) {
-    state.restockLogs = JSON.parse(localRestocks);
-  } else {
-    state.restockLogs = [...window.DEFAULT_RESTOCK_LOGS];
-    localStorage.setItem("attar_restocks", JSON.stringify(state.restockLogs));
-  }
-
-  // Load profiles
-  const localProfiles = localStorage.getItem("attar_profiles");
-  if (localProfiles) {
-    state.profiles = JSON.parse(localProfiles);
-  } else {
-    state.profiles = { ...window.DEFAULT_ATTAR_PROFILES };
-    localStorage.setItem("attar_profiles", JSON.stringify(state.profiles));
-  }
-
-  // Load transactions
-  const localTransactions = localStorage.getItem("attar_transactions");
-  if (localTransactions) {
-    state.transactions = JSON.parse(localTransactions);
-  } else {
-    // Seed transactions from initial products with sold > 0
-    const seededTx = [];
-    let counter = 0;
-    state.products.forEach(p => {
-      if (p.sold > 0) {
-        counter++;
-        seededTx.push({
-          id: `tx_seed_${counter}`,
-          date: new Date().toISOString().split("T")[0],
-          name: p.name,
-          size: p.size,
-          collection: p.collection || "Fashion",
-          qty: p.sold,
-          notes: "Initial migrated sale log"
-        });
-      }
-    });
-    state.transactions = seededTx;
-    localStorage.setItem("attar_transactions", JSON.stringify(seededTx));
-  }
-
-  // Load withdrawals
-  const localWithdrawals = localStorage.getItem("attar_withdrawals");
-  if (localWithdrawals) {
-    state.withdrawals = JSON.parse(localWithdrawals);
-  } else {
-    // Seed withdrawals from initial products with personal > 0
-    const seededWd = [];
-    let counter = 0;
-    state.products.forEach(p => {
-      if (p.personal > 0) {
-        counter++;
-        seededWd.push({
-          id: `wd_seed_${counter}`,
-          date: new Date().toISOString().split("T")[0],
-          name: p.name,
-          size: p.size,
-          collection: p.collection || "Fashion",
-          qty: p.personal,
-          notes: "Initial migrated personal withdrawal log"
-        });
-      }
-    });
-    state.withdrawals = seededWd;
-    localStorage.setItem("attar_withdrawals", JSON.stringify(seededWd));
-  }
-
-  // Load settings
-  const localSettings = localStorage.getItem("attar_settings");
-  if (localSettings) {
-    state.settings = JSON.parse(localSettings);
-  } else {
-    state.settings = { defaultMarkup: 40, bottleTypes: ["Voyage", "Classic", "Luxury"], localPasscode: "admin123" };
-    localStorage.setItem("attar_settings", JSON.stringify(state.settings));
-  }
-  if (!state.settings.bottleTypes) {
-    state.settings.bottleTypes = ["Voyage", "Classic", "Luxury"];
-  }
-  if (!state.settings.localPasscode) {
-    state.settings.localPasscode = "admin123";
-  }
+  // Settings UI hooks
   const markupInput = document.getElementById("settings-default-markup");
-  if (markupInput) {
-    markupInput.value = state.settings.defaultMarkup;
-  }
+  if (markupInput) markupInput.value = state.settingsBusiness.defaultMarkup;
   renderBottleTypesSettings();
+  renderCollectionsSettings();
 
   // Initial UI Render
   recalculateAllProducts();
@@ -236,25 +328,55 @@ function loadLocalData() {
   switchTab(activeTab);
 }
 
+function persistAllLocal() {
+  localStorage.setItem("attar_masters",           JSON.stringify(state.masters));
+  localStorage.setItem("attar_products",          JSON.stringify(state.products));
+  localStorage.setItem("attar_restocks",          JSON.stringify(state.restockLogs));
+  localStorage.setItem("attar_profiles",          JSON.stringify(state.profiles));
+  localStorage.setItem("attar_transactions",      JSON.stringify(state.transactions));
+  localStorage.setItem("attar_withdrawals",       JSON.stringify(state.withdrawals));
+  localStorage.setItem("attar_collections",       JSON.stringify(state.collections));
+  localStorage.setItem("attar_bottle_types",      JSON.stringify(state.bottleTypes));
+  localStorage.setItem("attar_settings_business", JSON.stringify(state.settingsBusiness));
+  localStorage.setItem("attar_settings_catalog",  JSON.stringify(state.settingsCatalog));
+  localStorage.setItem("attar_settings_auth",     JSON.stringify(state.settingsAuth));
+}
+
 function setupFirebaseSync() {
   if (firebaseUnsubscribes.length > 0) return;
   // Clear any existing subscriptions first
   cleanupFirebaseSync();
-  
+
   console.log("Setting up Firebase Firestore listeners...");
   updateSyncStatus("online", "Connecting...");
 
   const handleSyncError = (colName, err) => {
     console.error(`Sync error on '${colName}' collection:`, err);
     updateSyncStatus("error", `Sync Error (${colName})`);
-    
-    // Check if error is permission-related (very common on new Firebase setups)
     if (err.code === "permission-denied" || err.message.toLowerCase().includes("permission")) {
       alert(`Firestore access denied on '${colName}' collection.\n\nError: ${err.message}\n\nPlease check your Firestore Security Rules to ensure reads/writes are allowed.`);
     } else {
       alert(`Firestore sync error on '${colName}' collection: ${err.message}`);
     }
   };
+
+  // Sync Collections
+  const unsubCollections = firebaseService.syncCollections((cloud) => {
+    state.collections = cloud.length ? cloud : [...window.DEFAULT_COLLECTIONS];
+    renderCollectionsSettings();
+    renderActiveTab();
+    updateSyncStatus("online");
+  }, (err) => handleSyncError("collections", err));
+  firebaseUnsubscribes.push(unsubCollections);
+
+  // Sync Bottle Types
+  const unsubBottleTypes = firebaseService.syncBottleTypes((cloud) => {
+    state.bottleTypes = cloud.length ? cloud : [...window.DEFAULT_BOTTLE_TYPES];
+    renderBottleTypesSettings();
+    renderActiveTab();
+    updateSyncStatus("online");
+  }, (err) => handleSyncError("bottleTypes", err));
+  firebaseUnsubscribes.push(unsubBottleTypes);
 
   // Sync Products
   const unsubProducts = firebaseService.syncProducts((cloudProducts) => {
@@ -269,9 +391,7 @@ function setupFirebaseSync() {
   // Sync Masters
   const unsubMasters = firebaseService.syncMasters((cloudMasters) => {
     state.masters = cloudMasters;
-    if (activeTab === "release-management") {
-      renderReleaseManagement();
-    }
+    if (activeTab === "release-management") renderReleaseManagement();
     refreshRestockSelectors();
     renderActiveTab();
     updateSyncStatus("online");
@@ -280,7 +400,7 @@ function setupFirebaseSync() {
 
   // Sync Restocks
   const unsubRestocks = firebaseService.syncRestocks((cloudLogs) => {
-    state.restockLogs = cloudLogs.filter(rl => !locallyDeletedIds.has(rl.id));
+    state.restockLogs = cloudLogs.filter(rl => !rl.deletedAt).filter(rl => !locallyDeletedIds.has(rl.id));
     recalculateAllProducts();
     renderActiveTab();
     updateSyncStatus("online");
@@ -296,7 +416,7 @@ function setupFirebaseSync() {
 
   // Sync Transactions
   const unsubTransactions = firebaseService.syncTransactions((cloudTransactions) => {
-    state.transactions = cloudTransactions.filter(tx => !locallyDeletedIds.has(tx.id));
+    state.transactions = cloudTransactions.filter(t => !t.deletedAt).filter(tx => !locallyDeletedIds.has(tx.id));
     recalculateAllProducts();
     renderActiveTab();
   }, (err) => handleSyncError("transactions", err));
@@ -304,61 +424,62 @@ function setupFirebaseSync() {
 
   // Sync Withdrawals
   const unsubWithdrawals = firebaseService.syncWithdrawals((cloudWithdrawals) => {
-    state.withdrawals = cloudWithdrawals.filter(wd => !locallyDeletedIds.has(wd.id));
+    state.withdrawals = cloudWithdrawals.filter(w => !w.deletedAt).filter(wd => !locallyDeletedIds.has(wd.id));
     recalculateAllProducts();
     renderActiveTab();
   }, (err) => handleSyncError("withdrawals", err));
   firebaseUnsubscribes.push(unsubWithdrawals);
 
-  // Sync Settings
-  const unsubSettings = firebaseService.syncSettings((cloudSettings) => {
-    if (cloudSettings && cloudSettings.defaultMarkup !== undefined) {
-      state.settings = cloudSettings;
+  // Sync Settings (split into 3 docs)
+  const unsubBusiness = firebaseService.syncSettingsBusiness((cloud) => {
+    if (cloud && Object.keys(cloud).length) {
+      state.settingsBusiness = { ...state.settingsBusiness, ...cloud };
     } else {
-      // Seed if empty - brand new database!
-      console.log("Firestore settings are empty. Bootstrapping database default seed data...");
-      try {
-        firebaseService.saveSettings(state.settings);
-        
-        // Bootstrap masters
-        window.DEFAULT_ATTAR_MASTERS.forEach(async (m) => {
-          await firebaseService.saveMaster(m);
-        });
+      // Seed if empty
+      console.log("Firestore settings/business is empty — bootstrapping defaults.");
+      firebaseService.saveSettingsBusiness(state.settingsBusiness);
+    }
+    const m = document.getElementById("settings-default-markup");
+    if (m) m.value = state.settingsBusiness.defaultMarkup;
+  }, (err) => handleSyncError("settings/business", err));
+  firebaseUnsubscribes.push(unsubBusiness);
 
-        // Bootstrap profiles
-        Object.entries(window.DEFAULT_ATTAR_PROFILES).forEach(async ([name, prof]) => {
-          await firebaseService.saveProfile(name, prof);
-        });
-        
-        // Bootstrap restock logs
-        window.DEFAULT_RESTOCK_LOGS.forEach(async (log) => {
-          await firebaseService.saveRestockLogDirect(log);
-        });
-        
-        // Bootstrap products
-        window.DEFAULT_ATTAR_PRODUCTS.forEach(async (p) => {
-          await firebaseService.saveProduct(p);
-        });
-      } catch (e) {
-        console.error("Bootstrapping settings failed:", e);
-      }
+  const unsubCatalog = firebaseService.syncSettingsCatalog((cloud) => {
+    if (cloud && Object.keys(cloud).length) state.settingsCatalog = { ...state.settingsCatalog, ...cloud };
+    else firebaseService.saveSettingsCatalog(state.settingsCatalog);
+  }, (err) => handleSyncError("settings/catalog", err));
+  firebaseUnsubscribes.push(unsubCatalog);
+
+  const unsubAuth = firebaseService.syncSettingsAuth((cloud) => {
+    if (cloud && Object.keys(cloud).length) state.settingsAuth = { ...state.settingsAuth, ...cloud };
+    else firebaseService.saveSettingsAuth(state.settingsAuth);
+  }, (err) => handleSyncError("settings/auth", err));
+  firebaseUnsubscribes.push(unsubAuth);
+
+  // One-time bootstrap of master data on a brand-new (empty) cloud database
+  bootstrapCloudDefaultsOnce();
+}
+
+async function bootstrapCloudDefaultsOnce() {
+  // If we have no masters yet in cloud, push the whole seed dataset once.
+  // We use a small LS flag to avoid re-seeding on every reload.
+  if (localStorage.getItem("attar_bootstrap_v6") === "done") return;
+  try {
+    if (state.masters.length === 0) {
+      window.DEFAULT_ATTAR_MASTERS.forEach(m => firebaseService.saveMaster(m));
+      window.DEFAULT_COLLECTIONS.forEach(c => firebaseService.saveCollection(c));
+      window.DEFAULT_BOTTLE_TYPES.forEach(b => firebaseService.saveBottleType(b));
+      window.DEFAULT_RESTOCK_LOGS.forEach(log => firebaseService.saveRestockLogDirect(log));
+      window.DEFAULT_ATTAR_PRODUCTS.forEach(p => firebaseService.saveProduct(p));
+      Object.entries(window.DEFAULT_ATTAR_PROFILES).forEach(([masterId, prof]) => {
+        firebaseService.saveProfile(masterId, prof);
+      });
+      localStorage.setItem("attar_bootstrap_v6", "done");
+      console.log("[bootstrap] Cloud defaults seeded.");
     }
-    if (!state.settings.bottleTypes) {
-      state.settings.bottleTypes = ["Voyage", "Classic", "Luxury"];
-    }
-    if (!state.settings.localPasscode) {
-      state.settings.localPasscode = "admin123";
-    }
-    renderBottleTypesSettings();
-    refreshRestockSelectors();
-    renderStockTable();
-    
-    const markupInput = document.getElementById("settings-default-markup");
-    if (markupInput) {
-      markupInput.value = state.settings.defaultMarkup;
-    }
-  }, (err) => handleSyncError("settings", err));
-  firebaseUnsubscribes.push(unsubSettings);
+  } catch (e) {
+    console.error("Cloud bootstrap failed:", e);
+  }
 }
 
 function cleanupFirebaseSync() {
@@ -404,19 +525,19 @@ function updateSyncStatus(status, customMsg = "") {
 }
 
 // --- Formulas & Calculations ---
+// v6: stock is derived purely from logs + openingStock. The counters on each
+// product (buy / sold / personal) are populated by recalculateAllProducts and
+// are NOT persisted.
 function calculateStockMetrics(product) {
-  const prevStock = 0; // Enforce restock-only counts (prevStock deprecated)
-  const buy = Number(product.buy) || 0;
-  const sold = Number(product.sold) || 0;
+  const opening = Number(product.openingStock) || 0;
+  const buy      = Number(product.buy)      || 0;
+  const sold     = Number(product.sold)     || 0;
   const personal = Number(product.personal) || 0;
 
-  const balance = buy;
+  const balance = opening + buy;
   const inStock = balance - sold - personal;
 
-  return {
-    balance,
-    inStock
-  };
+  return { balance, inStock };
 }
 
 function getBatchRemainingStock(attarName, size, restockLogId) {
@@ -462,9 +583,8 @@ function recalculateAllProducts() {
       }
       if (!p) {
         p = state.products.find(prod => 
-          prod.name.toLowerCase() === item.name.toLowerCase() && 
-          prod.size === item.size && 
-          (prod.bottleType || "Classic").toLowerCase() === (item.bottleType || "Classic").toLowerCase()
+          prod.name.toLowerCase() === item.name.toLowerCase() &&
+          prod.size === item.size
         );
       }
 
@@ -479,7 +599,7 @@ function recalculateAllProducts() {
           p.costPriceMYR = costPriceMYR;
           p.unitPriceUSD = Number(item.price) || 0;
           
-          const markup = Number(state.settings.defaultMarkup) || 40;
+          const markup = Number(state.settingsBusiness?.defaultMarkup) || 40;
           const nonDiscountedMYR = exchangeRate > 0 ? (Number(item.price) / exchangeRate) : 0;
           p.retailPriceMYR = Math.round((nonDiscountedMYR * (1 + markup / 100)) * 100) / 100;
           
@@ -518,8 +638,8 @@ function recalculateAllProducts() {
       p = state.products.find(prod => prod.id === wd.variantId);
     }
     if (!p) {
-      p = state.products.find(prod => 
-        prod.name.toLowerCase() === wd.name.toLowerCase() && 
+      p = state.products.find(prod =>
+        prod.name.toLowerCase() === wd.name.toLowerCase() &&
         prod.size === wd.size
       );
     }
@@ -606,21 +726,23 @@ function renderDashboard() {
   renderCategoryBreakdown();
 }
 
+function getCollectionName(collectionId) {
+  const c = (state.collections || []).find(x => x.id === collectionId);
+  return c ? c.name : "Uncategorized";
+}
+function getBottleTypeName(bottleTypeId) {
+  const b = (state.bottleTypes || []).find(x => x.id === bottleTypeId);
+  return b ? b.name : "Classic";
+}
+
 function renderCategoryBreakdown() {
   const listEl = document.getElementById("dashboard-categories-list");
   listEl.innerHTML = "";
 
   const breakdown = {};
   state.products.forEach(p => {
-    // Extract base category (strip parentheses details)
-    let cat = p.collection || "Uncategorized";
-    if (cat.includes("(")) {
-      cat = cat.split("(")[0].trim();
-    }
-    
-    if (!breakdown[cat]) {
-      breakdown[cat] = { count: 0, stock: 0 };
-    }
+    const cat = getCollectionName(p.collectionId);
+    if (!breakdown[cat]) breakdown[cat] = { count: 0, stock: 0 };
     breakdown[cat].count++;
     breakdown[cat].stock += p.inStock;
   });
@@ -670,60 +792,39 @@ function initFilters() {
 }
 
 function updateCategoryDropdowns() {
-  const categoryFilters = ["table-category-filter"];
-  const categories = new Set();
-  
-  state.products.forEach(p => {
-    if (p.collection) {
-      // Normalize category (e.g. Fashion)
-      let cat = p.collection;
-      if (cat.includes("(")) cat = cat.split("(")[0].trim();
-      categories.add(cat);
-    }
-  });
-
-  categoryFilters.forEach(id => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    
-    // Save current selected value
-    const currentVal = el.value;
-    
-    // Clear and rebuild options
-    el.innerHTML = id === "table-category-filter" ? `<option value="all">All Collections</option>` : "";
-    
-    categories.forEach(cat => {
+  const el = document.getElementById("table-category-filter");
+  if (!el) return;
+  const currentVal = el.value;
+  el.innerHTML = `<option value="all">All Collections</option>`;
+  (state.collections || [])
+    .slice()
+    .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99))
+    .forEach(c => {
       const opt = document.createElement("option");
-      opt.value = cat;
-      opt.innerText = cat;
+      opt.value = c.name;
+      opt.innerText = c.name;
       el.appendChild(opt);
     });
-    
-    // Restore value if existed
-    if (currentVal && el.querySelector(`option[value="${currentVal}"]`)) {
-      el.value = currentVal;
-    }
-  });
+  if (currentVal && el.querySelector(`option[value="${currentVal}"]`)) el.value = currentVal;
 }
 
 function renderStockTable() {
   recalculateAllProducts();
   updateCategoryDropdowns();
-  
+
   const tbody = document.getElementById("stock-table-body");
   tbody.innerHTML = "";
 
   // Apply filters
   const filtered = state.products.filter(p => {
-    // 1. Search text filter (matches Name, Size, or Collection)
-    const matchesSearch = p.name.toLowerCase().includes(filters.search) || 
+    // 1. Search text filter
+    const matchesSearch = p.name.toLowerCase().includes(filters.search) ||
                           p.size.toLowerCase().includes(filters.search) ||
-                          (p.collection && p.collection.toLowerCase().includes(filters.search));
-    
-    // 2. Category filter
-    let baseCat = p.collection || "";
-    if (baseCat.includes("(")) baseCat = baseCat.split("(")[0].trim();
-    const matchesCategory = filters.category === "all" || baseCat === filters.category;
+                          (p.collectionId && getCollectionName(p.collectionId).toLowerCase().includes(filters.search));
+
+    // 2. Category filter (compare by collection name for UI friendliness)
+    const colName = p.collectionId ? getCollectionName(p.collectionId) : "";
+    const matchesCategory = filters.category === "all" || colName === filters.category;
 
     // 3. Stock status filter
     let matchesStatus = true;
@@ -736,9 +837,7 @@ function renderStockTable() {
 
   // Sort by Name, then by size (numerically descending e.g. 12ml, 6ml, 3ml, 2ml)
   filtered.sort((a, b) => {
-    if (a.name.localeCompare(b.name) !== 0) {
-      return a.name.localeCompare(b.name);
-    }
+    if (a.name.localeCompare(b.name) !== 0) return a.name.localeCompare(b.name);
     const valA = parseInt(a.size) || 0;
     const valB = parseInt(b.size) || 0;
     return valB - valA;
@@ -746,31 +845,23 @@ function renderStockTable() {
 
   filtered.forEach(p => {
     const tr = document.createElement("tr");
-    
-    // Setup status row classes
-    if (p.inStock === 0) {
-      tr.className = "out-of-stock";
-    } else if (p.inStock === 1) {
-      tr.className = "low-stock";
-    }
 
-    // Determine status badge
+    if (p.inStock === 0) tr.className = "out-of-stock";
+    else if (p.inStock === 1) tr.className = "low-stock";
+
     let statusBadge = "";
-    if (p.inStock === 0) {
-      statusBadge = `<span class="badge outofstock">Out of Stock</span>`;
-    } else if (p.inStock === 1) {
-      statusBadge = `<span class="badge lowstock">Low Stock (1)</span>`;
-    } else {
-      statusBadge = `<span class="badge instock">${p.inStock} In-stock</span>`;
-    }
+    if (p.inStock === 0) statusBadge = `<span class="badge outofstock">Out of Stock</span>`;
+    else if (p.inStock === 1) statusBadge = `<span class="badge lowstock">Low Stock (1)</span>`;
+    else statusBadge = `<span class="badge instock">${p.inStock} In-stock</span>`;
 
-    const bottleTypeOptions = (state.settings.bottleTypes || ["Voyage", "Classic", "Luxury"])
-      .map(t => `<option value="${t}" ${p.bottleType === t ? "selected" : ""}>${t}</option>`)
+    // Bottle type dropdown sourced from the BottleType entity
+    const bottleTypeOptions = (state.bottleTypes || [])
+      .map(b => `<option value="${b.id}" ${p.bottleTypeId === b.id ? "selected" : ""}>${b.name}</option>`)
       .join("");
 
     tr.innerHTML = `
       <td class="product-name-cell" data-name="${p.name}">${p.name}</td>
-      <td><span class="badge badge-collection">${p.collection || "Fashion"}</span></td>
+      <td><span class="badge badge-collection">${getCollectionName(p.collectionId)}</span></td>
       <td>
         <select class="grid-input bottle-type-select" data-id="${p.id}" style="background: transparent; border: 1px solid rgba(255,255,255,0.1); border-radius: 4px; color: var(--color-text-bright); padding: 2px 5px; font-family: inherit;">
           ${bottleTypeOptions}
@@ -805,7 +896,6 @@ function renderStockTable() {
       </td>
     `;
 
-    // Hook click event to open reference details
     tr.querySelector(".product-name-cell").addEventListener("click", () => {
       openReferenceModal(p.name);
     });
@@ -813,17 +903,15 @@ function renderStockTable() {
     tbody.appendChild(tr);
   });
 
-  // Hook log-add-btn event listeners for transaction-driven fields (sold, personal)
+  // Event hooks
   tbody.querySelectorAll(".log-add-btn").forEach(btn => {
     btn.addEventListener("click", (e) => {
       const id = btn.dataset.id;
       const type = btn.dataset.type;
-      
       openTransactionModal(id, type);
     });
   });
 
-  // Hook retail price input changes
   tbody.querySelectorAll(".retail-price-input").forEach(input => {
     input.addEventListener("change", (e) => {
       const id = input.dataset.id;
@@ -836,7 +924,6 @@ function renderStockTable() {
     });
   });
 
-  // Hook discount price input changes
   tbody.querySelectorAll(".discount-price-input").forEach(input => {
     input.addEventListener("change", (e) => {
       const id = input.dataset.id;
@@ -850,14 +937,13 @@ function renderStockTable() {
     });
   });
 
-  // Hook bottle type select changes
   tbody.querySelectorAll(".bottle-type-select").forEach(select => {
     select.addEventListener("change", (e) => {
       const id = select.dataset.id;
-      const newVal = e.target.value;
+      const newVal = e.target.value; // bottleTypeId
       const prod = state.products.find(item => item.id === id);
       if (prod) {
-        prod.bottleType = newVal;
+        prod.bottleTypeId = newVal;
         saveProductState(prod);
       }
     });
@@ -938,7 +1024,7 @@ function refreshRestockSelectors() {
 
   let selectorOptions = `<option value="">-- Select Variant --</option>`;
   sortedVariants.forEach(v => {
-    selectorOptions += `<option value="${v.id}">${v.name} (${v.size} • ${v.bottleType})</option>`;
+    selectorOptions += `<option value="${v.id}">${v.name} (${v.size} • ${getBottleTypeName(v.bottleTypeId)})</option>`;
   });
 
   selectors.forEach(sel => {
@@ -992,7 +1078,7 @@ function addRestockItemRow() {
 
   let selectorOptions = `<option value="">-- Select Variant --</option>`;
   sortedVariants.forEach(v => {
-    selectorOptions += `<option value="${v.id}">${v.name} (${v.size} • ${v.bottleType})</option>`;
+    selectorOptions += `<option value="${v.id}">${v.name} (${v.size} • ${getBottleTypeName(v.bottleTypeId)})</option>`;
   });
 
   tr.innerHTML = `
@@ -1037,8 +1123,8 @@ function addRestockItemRow() {
       const variant = state.products.find(p => p.id === variantId);
       if (variant) {
         sizeLabel.innerText = variant.size;
-        colLabel.innerText = variant.collection || "General";
-        btLabel.innerText = variant.bottleType || "Classic";
+        colLabel.innerText = getCollectionName(variant.collectionId);
+        btLabel.innerText = getBottleTypeName(variant.bottleTypeId);
 
         // Reconstruct default USD price from costPriceMYR
         let defaultUSD = 0;
@@ -1083,7 +1169,7 @@ function addRestockItemRow() {
 async function submitRestockForm() {
   const dateVal = document.getElementById("restock-date").value;
   const rows = document.querySelectorAll("#restock-form-items tr");
-  
+
   if (rows.length === 0) {
     alert("Please add at least one acquired Attar to the restock log.");
     return;
@@ -1094,15 +1180,14 @@ async function submitRestockForm() {
 
   const discountPercent = Number(document.getElementById("restock-discount-percent").value) || 0;
   const exchangeRate = Number(document.getElementById("restock-exchange-rate").value) || 0.2042339473;
-  const markup = Number(state.settings.defaultMarkup) || 40;
+  const markup = Number(state.settingsBusiness?.defaultMarkup) || 40;
 
   let subtotalUSD = 0;
 
-  // Parse items
   for (const row of rows) {
     const selector = row.querySelector(".restock-variant-selector");
     const variantId = selector.value;
-    
+
     if (!variantId) {
       alert("Please select a valid Variant Attar for each line.");
       return;
@@ -1118,28 +1203,31 @@ async function submitRestockForm() {
     const qty = Number(row.querySelector(".restock-item-qty").value) || 0;
 
     subtotalUSD += price * qty;
-    
+
+    // Snapshot the variant fields at restock time — survives future renames.
     items.push({
       variantId: p.id,
+      masterId: p.masterId,
       name: p.name,
       size: p.size,
-      collection: p.collection,
-      bottleType: p.bottleType,
+      collectionId: p.collectionId,
+      collection: getCollectionName(p.collectionId),
+      bottleTypeId: p.bottleTypeId,
+      bottleType: getBottleTypeName(p.bottleTypeId),
       price: price,
       qty: qty
     });
 
-    // Calculate costPriceMYR
+    // Update product with latest purchase pricing.
     const discountedUSD = price * (1 - discountPercent / 100);
-    const rowCostPriceMYR = Math.round((discountedUSD / exchangeRate) * 100) / 100;
-
-    // Update product
-    p.buy = (p.buy || 0) + qty;
-    p.costPriceMYR = rowCostPriceMYR; // update with latest purchase cost
-    p.unitPriceUSD = price; // update with latest purchase price
-    
+    p.costPriceMYR = Math.round((discountedUSD / exchangeRate) * 100) / 100;
+    p.unitPriceUSD = price;
     const nonDiscountedMYR = exchangeRate > 0 ? (price / exchangeRate) : 0;
     p.retailPriceMYR = Math.round((nonDiscountedMYR * (1 + markup / 100)) * 100) / 100;
+
+    // Audit / lifecycle stamp (Firestore-side; harmless on local).
+    p.updatedAt = new Date().toISOString();
+    p.updatedBy = "local";
 
     updatedProductsToSync.push(p);
   }
@@ -1154,18 +1242,24 @@ async function submitRestockForm() {
     totalMYR = totalUSD / exchangeRate;
   }
 
-  // Create Log Entry
+  // Create Log Entry — UUID id, lifecycle fields, user attribution
+  const nowIso = new Date().toISOString();
   const logEntry = {
-    id: `log_${Date.now()}`,
+    id: (window.crypto && crypto.randomUUID) ? `log_${crypto.randomUUID()}` : `log_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,
     date: dateVal,
     items: items,
-    totalCost: totalUSD, // backward compatibility
     discountPercent: discountPercent,
     exchangeRate: exchangeRate,
     originalTotalUSD: subtotalUSD,
+    discountUSD: discountUSD,
     discountedTotalUSD: totalUSD,
     originalTotalMYR: subtotalMYR,
-    discountedTotalMYR: totalMYR
+    discountedTotalMYR: totalMYR,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdBy: "local",
+    updatedBy: "local",
+    deletedAt: null
   };
 
   // Save locally first (optimistic UI)
@@ -1180,7 +1274,6 @@ async function submitRestockForm() {
     } catch (e) {
       console.error("Cloud restock logging failed:", e);
       alert("Cloud sync failed. Data was not saved. Check connections.");
-      // Rollback
       state.restockLogs = state.restockLogs.filter(rl => rl.id !== logEntry.id);
       localStorage.setItem("attar_restocks", JSON.stringify(state.restockLogs));
       recalculateAllProducts();
@@ -1191,13 +1284,12 @@ async function submitRestockForm() {
 
   // Reset form
   document.getElementById("restock-form-items").innerHTML = "";
-  // Reset Exchange Rate and Discount inputs to default values
   document.getElementById("restock-exchange-rate").value = "0.2042339473";
   document.getElementById("restock-discount-percent").value = "40";
-  addRestockItemRow(); // restore one line
-  
+  addRestockItemRow();
+
   alert("Restock successfully logged!");
-  
+
   // Refresh and switch tab
   recalculateAllProducts();
   switchTab("stock-sheet");
@@ -1288,7 +1380,7 @@ function openRestockDetailModal(logId) {
       <div>
         <strong style="color: var(--color-text-bright);">${it.name}</strong> 
         <span style="color: var(--color-gold); font-size:11px; margin-left: 5px;">${it.size}</span>
-        <div style="font-size: 11px; color: var(--color-text-muted);">${it.collection || 'Fashion'} ${it.bottleType ? `• ${it.bottleType}` : ''}</div>
+        <div style="font-size: 11px; color: var(--color-text-muted);">${it.collection || getCollectionName(it.collectionId) || 'Uncategorized'} ${it.bottleType ? `• ${it.bottleType}` : ''}</div>
       </div>
       <span style="font-weight: 500; color: var(--color-text-bright);">${it.qty} pcs @ $${(it.price || 0).toFixed(2)}</span>
     </li>
@@ -1375,11 +1467,10 @@ function addRestockDetailEditRow(tbody, itemData = null) {
   tr.className = "restock-edit-row";
 
   const attarNames = [...new Set(state.products.map(p => p.name))].sort();
-  const collections = [...new Set(state.products.map(p => {
-    let cat = p.collection || "";
-    if (cat.includes("(")) cat = cat.split("(")[0].trim();
-    return cat;
-  }).filter(c => c !== ""))].sort();
+  // v6: collection comes from the collections entity
+  const collectionOptions = (state.collections || [])
+    .slice()
+    .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
 
   let selectorOptions = `<option value="">-- Name --</option>`;
   attarNames.forEach(name => {
@@ -1388,15 +1479,15 @@ function addRestockDetailEditRow(tbody, itemData = null) {
   selectorOptions += `<option value="__NEW__" style="color: var(--color-gold); font-weight: bold;">+ New...</option>`;
 
   let colSelectorOptions = `<option value="">-- Collection --</option>`;
-  collections.forEach(col => {
-    colSelectorOptions += `<option value="${col}">${col}</option>`;
+  collectionOptions.forEach(col => {
+    colSelectorOptions += `<option value="${col.id}">${col.name}</option>`;
   });
   colSelectorOptions += `<option value="__NEW_COL__" style="color: var(--color-gold); font-weight: bold;">+ New...</option>`;
 
-  const bottleTypes = state.settings.bottleTypes || ["Voyage", "Classic", "Luxury"];
+  const bottleTypeOptions = state.bottleTypes || [];
   let bottleSelectorOptions = "";
-  bottleTypes.forEach(t => {
-    bottleSelectorOptions += `<option value="${t}">${t}</option>`;
+  bottleTypeOptions.forEach(t => {
+    bottleSelectorOptions += `<option value="${t.id}">${t.name}</option>`;
   });
 
   tr.innerHTML = `
@@ -1482,17 +1573,29 @@ function addRestockDetailEditRow(tbody, itemData = null) {
 
     sizeSelect.value = itemData.size || "3ml";
 
-    const baseCol = (itemData.collection || "").includes("(") ? itemData.collection.split("(")[0].trim() : itemData.collection;
-    if (collections.includes(baseCol)) {
-      colSelect.value = baseCol;
-    } else if (baseCol) {
+    // Resolve collectionId for the edit form
+    const itemColId = itemData.collectionId ||
+                      (itemData.collection ? collectionOptions.find(c => c.name === itemData.collection)?.id : null);
+    if (itemColId && collectionOptions.find(c => c.id === itemColId)) {
+      colSelect.value = itemColId;
+    } else if (itemData.collection) {
       colSelect.value = "__NEW_COL__";
-      colInput.value = baseCol;
+      colInput.value = itemData.collection;
       colInput.style.display = "block";
       colInput.required = true;
     }
 
-    bottleSelect.value = itemData.bottleType || "Classic";
+    // Resolve bottleTypeId (FK) for the edit form
+    const itemBtId = itemData.bottleTypeId ||
+                     (itemData.bottleType ? bottleTypeOptions.find(b => b.name === itemData.bottleType)?.id : null);
+    if (itemBtId && bottleTypeOptions.find(b => b.id === itemBtId)) {
+      bottleSelect.value = itemBtId;
+    } else if (itemData.bottleType) {
+      bottleSelect.value = "__NEW_COL__";  // not directly supported here; fall back to first type
+      bottleSelect.value = bottleTypeOptions[0]?.id || "";
+    } else {
+      bottleSelect.value = bottleTypeOptions[0]?.id || "";
+    }
     priceInput.value = itemData.price || 0;
     qtyInput.value = itemData.qty || 1;
   }
@@ -1528,23 +1631,37 @@ async function saveRestockDetailChanges(e) {
 
     const colSelect = row.querySelector(".edit-row-collection-select");
     const colInput = row.querySelector(".edit-row-collection-input");
-    const collection = colSelect.value === "__NEW_COL__" ? colInput.value.trim() : colSelect.value;
+    // v6: collection is an FK. "__NEW_COL__" → ad-hoc create flow; otherwise it's a collectionId.
+    let collectionId, collectionName;
+    if (colSelect.value === "__NEW_COL__") {
+      collectionName = colInput.value.trim();
+      collectionId = slugify(collectionName);
+    } else {
+      collectionId = colSelect.value;
+      collectionName = getCollectionName(collectionId);
+    }
 
-    const bottleType = row.querySelector(".edit-row-bottle-select").value;
+    const bottleTypeId = row.querySelector(".edit-row-bottle-select").value;
+    const bottleTypeName = getBottleTypeName(bottleTypeId);
     const price = Number(row.querySelector(".edit-row-price-input").value) || 0;
     const qty = Number(row.querySelector(".edit-row-qty-input").value) || 0;
 
-    if (!name) {
-      alert("Please ensure all item names are specified.");
-      return;
-    }
-    if (!collection) {
-      alert("Please ensure all item collections are specified.");
-      return;
-    }
+    if (!name) { alert("Please ensure all item names are specified."); return; }
+    if (!collectionId) { alert("Please ensure all item collections are specified."); return; }
+
+    // Best-effort variantId lookup by name+size for FK integrity.
+    const variant = state.products.find(p => p.name.toLowerCase() === name.toLowerCase() && p.size === size);
+    const variantId = variant ? variant.id : null;
+    const masterId = variant ? variant.masterId : null;
 
     subtotalUSD += price * qty;
-    items.push({ name, size, collection, bottleType, price, qty });
+    items.push({
+      variantId, masterId,
+      name, size,
+      collectionId, collection: collectionName,
+      bottleTypeId, bottleType: bottleTypeName,
+      price, qty
+    });
   }
 
   if (items.length === 0) {
@@ -1607,24 +1724,38 @@ function renderReferenceCatalog() {
   const grid = document.getElementById("reference-cards-grid");
   grid.innerHTML = "";
 
-  const uniqueFragranceNames = Object.keys(state.profiles).sort();
+  // v6: profiles are keyed by masterId. Display by attar name; collect every
+  // masterId that has a profile (and any name keys for backward compatibility).
+  const rows = [];
+  const seen = new Set();
+  for (const m of state.masters) {
+    if (state.profiles[m.id]) rows.push({ name: m.name, profile: state.profiles[m.id] });
+    seen.add(m.name);
+  }
+  // Backstop: legacy name-keyed profiles whose masterId wasn't migrated.
+  for (const k of Object.keys(state.profiles)) {
+    const m = state.masters.find(mm => mm.id === k);
+    if (m) continue;
+    if (seen.has(k)) continue;
+    rows.push({ name: k, profile: state.profiles[k] });
+    seen.add(k);
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name));
 
-  if (uniqueFragranceNames.length === 0) {
+  if (rows.length === 0) {
     grid.innerHTML = `<div style="text-align:center; color: var(--color-text-muted); width: 100%;">No fragrance reference profiles configured.</div>`;
     return;
   }
 
-  uniqueFragranceNames.forEach(name => {
-    const profile = state.profiles[name];
+  rows.forEach(({ name, profile }) => {
     const card = document.createElement("div");
     card.className = "fragrance-card";
 
-    // Gather sizing variants currently in stock for this product name
     const sizesAvailable = state.products
       .filter(p => p.name.toLowerCase() === name.toLowerCase())
-      .map(p => `${p.size} (${p.inStock})`);
+      .map(p => `${p.size} (${p.inStock || 0})`);
 
-    const sizesStr = sizesAvailable.length > 0 
+    const sizesStr = sizesAvailable.length > 0
       ? sizesAvailable.map(s => `<span>${s}</span>`).join("")
       : `<span style="color: var(--color-text-muted);">None in stock</span>`;
 
@@ -1633,7 +1764,7 @@ function renderReferenceCatalog() {
         <div class="card-family">${profile.family || "Oriental"}</div>
         <h3 class="card-title">${name}</h3>
         <p class="card-desc">${profile.description || "No description provided yet."}</p>
-        
+
         <div class="notes-preview">
           <div class="note-row">
             <span class="label">Top:</span>
@@ -1734,17 +1865,21 @@ function initReferenceModal() {
   });
 }
 
-function openReferenceModal(name) {
-  const profile = state.profiles[name];
+function openReferenceModal(nameOrMasterId) {
+  // v6: profile can live under masterId, name, or both. Resolve both.
+  const master = state.masters.find(m => m.id === nameOrMasterId || m.name === nameOrMasterId);
+  const displayName = master ? master.name : nameOrMasterId;
+  const key = master ? master.id : nameOrMasterId;
+  const profile = state.profiles[key] || state.profiles[nameOrMasterId];
   if (!profile) return;
 
   const modal = document.getElementById("notes-modal");
-  
+
   // Set headers and datasets
-  document.getElementById("notes-modal-title").innerText = name;
-  document.getElementById("profile-edit-btn").dataset.name = name;
-  document.getElementById("profile-cancel-btn").dataset.name = name;
-  document.getElementById("profile-save-btn").dataset.name = name;
+  document.getElementById("notes-modal-title").innerText = displayName;
+  document.getElementById("profile-edit-btn").dataset.name = key;
+  document.getElementById("profile-cancel-btn").dataset.name = displayName;
+  document.getElementById("profile-save-btn").dataset.name = key;
 
   // Render viewing details
   document.getElementById("modal-desc-view").innerText = profile.description || "No description provided.";
@@ -1874,8 +2009,10 @@ function toggleProfileViewEdit(isEditing) {
   }
 }
 
-function openProfileEditor(name) {
-  const profile = state.profiles[name];
+function openProfileEditor(nameOrMasterId) {
+  const master = state.masters.find(m => m.id === nameOrMasterId || m.name === nameOrMasterId);
+  const key = master ? master.id : nameOrMasterId;
+  const profile = state.profiles[key] || state.profiles[nameOrMasterId];
   if (!profile) return;
 
   toggleProfileViewEdit(true);
@@ -1896,24 +2033,28 @@ function openProfileEditor(name) {
 }
 
 async function saveProfileEdits() {
-  const name = document.getElementById("profile-save-btn").dataset.name;
-  if (!name || !state.profiles[name]) return;
+  // v6: profile save button stores the masterId (not the attar name) on the
+  // dataset. Falls back to name-based lookup for legacy markup if needed.
+  const key = document.getElementById("profile-save-btn").dataset.name;
+  if (!key) return;
+
+  // Resolve masterId — accept either masterId (v6) or attar name (legacy)
+  const master = state.masters.find(m => m.id === key) ||
+                 state.masters.find(m => m.name === key);
+  if (!master) return;
+  const masterId = master.id;
 
   const familyVal = document.getElementById("edit-profile-family").value.trim();
   const descVal = document.getElementById("edit-profile-desc").value.trim();
-  
-  // Parse comma separated values
   const parseNotes = (str) => str.split(",").map(n => n.trim()).filter(n => n !== "");
-
   const topVal = parseNotes(document.getElementById("edit-profile-top").value);
   const heartVal = parseNotes(document.getElementById("edit-profile-heart").value);
   const baseVal = parseNotes(document.getElementById("edit-profile-base").value);
-  
   const longevityVal = document.getElementById("edit-profile-longevity").value;
   const projectionVal = document.getElementById("edit-profile-projection").value;
   const seasonVal = document.getElementById("edit-profile-season").value.trim();
 
-  // Update profile with uploaded images
+  const nowIso = new Date().toISOString();
   const updatedProfile = {
     family: familyVal,
     description: descVal,
@@ -1923,14 +2064,18 @@ async function saveProfileEdits() {
     longevity: longevityVal,
     projection: projectionVal,
     season: seasonVal,
-    images: editedImages
+    images: editedImages,
+    updatedAt: nowIso,
+    updatedBy: "local"
   };
 
-  state.profiles[name] = updatedProfile;
+  state.profiles[masterId] = updatedProfile;
+  // Legacy: also mirror to the name key so old openReferenceModal(name) calls still work.
+  if (master.name !== masterId) state.profiles[master.name] = updatedProfile;
 
   if (firebaseService.active) {
     try {
-      await firebaseService.saveProfile(name, updatedProfile);
+      await firebaseService.saveProfile(masterId, updatedProfile);
     } catch (e) {
       console.error("Failed to sync profile to cloud:", e);
       alert("Could not sync profile to Firebase. Local UI is updated but might revert on load.");
@@ -1940,7 +2085,7 @@ async function saveProfileEdits() {
   }
 
   toggleProfileViewEdit(false);
-  openReferenceModal(name);
+  openReferenceModal(master.name);
   renderReferenceCatalog();
 }
 
@@ -2005,17 +2150,18 @@ function initSettingsPanel() {
   if (markupInput) {
     markupInput.addEventListener("change", async (e) => {
       const markupVal = Number(e.target.value) || 0;
-      state.settings.defaultMarkup = markupVal;
-      
+      state.settingsBusiness.defaultMarkup = markupVal;
+
       // Update all product retail prices to match the new markup
       state.products.forEach(p => {
         p.retailPriceMYR = Math.round((p.costPriceMYR * (1 + markupVal / 100)) * 100) / 100;
+        p.updatedAt = new Date().toISOString();
+        p.updatedBy = "local";
       });
-      
+
       if (firebaseService.active) {
         try {
-          await firebaseService.saveSettings(state.settings);
-          // Sync updated products to Firestore
+          await firebaseService.saveSettingsBusiness(state.settingsBusiness);
           for (const p of state.products) {
             await firebaseService.saveProduct(p);
           }
@@ -2023,7 +2169,7 @@ function initSettingsPanel() {
           console.error("Failed to save default markup to Firestore:", err);
         }
       } else {
-        localStorage.setItem("attar_settings", JSON.stringify(state.settings));
+        localStorage.setItem("attar_settings_business", JSON.stringify(state.settingsBusiness));
         localStorage.setItem("attar_products", JSON.stringify(state.products));
       }
       renderStockTable();
@@ -2204,7 +2350,7 @@ function renderAuthUI(user) {
 function unlockLocal() {
   const inputEl = document.getElementById("local-passcode-input");
   const passcode = inputEl.value;
-  if (passcode === state.settings.localPasscode) {
+  if (passcode === state.settingsAuth.localPasscode) {
     state.localUnlocked = true;
     sessionStorage.setItem("local_unlocked", "true");
     inputEl.value = "";
@@ -2238,16 +2384,16 @@ async function saveLocalPasscode() {
     alert("Passcode must be at least 4 characters long.");
     return;
   }
-  state.settings.localPasscode = newPasscode;
-  
+  state.settingsAuth.localPasscode = newPasscode;
+
   if (firebaseService.active) {
     try {
-      await firebaseService.saveSettings(state.settings);
+      await firebaseService.saveSettingsAuth(state.settingsAuth);
     } catch (err) {
       console.error("Failed to save passcode setting to Firestore:", err);
     }
   } else {
-    localStorage.setItem("attar_settings", JSON.stringify(state.settings));
+    localStorage.setItem("attar_settings_auth", JSON.stringify(state.settingsAuth));
   }
   
   passcodeEl.value = "";
@@ -2301,17 +2447,25 @@ async function logoutUser() {
 // --- Import / Export Backups ---
 function exportBackup() {
   const backupData = {
+    schemaVersion: SCHEMA_VERSION,
     products: state.products,
+    masters: state.masters,
     restockLogs: state.restockLogs,
     profiles: state.profiles,
-    settings: state.settings,
+    transactions: state.transactions,
+    withdrawals: state.withdrawals,
+    collections: state.collections,
+    bottleTypes: state.bottleTypes,
+    settingsBusiness: state.settingsBusiness,
+    settingsCatalog: state.settingsCatalog,
+    settingsAuth: { ...state.settingsAuth, localPasscode: "***" },  // don't leak passcode
     exportedAt: new Date().toISOString()
   };
 
   const str = JSON.stringify(backupData, null, 2);
   const blob = new Blob([str], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  
+
   const a = document.createElement("a");
   a.href = url;
   a.download = `attar_inventory_backup_${new Date().toISOString().split("T")[0]}.json`;
@@ -2329,45 +2483,36 @@ function importBackup(e) {
   reader.onload = async (evt) => {
     try {
       const data = JSON.parse(evt.target.result);
-      if (data && data.products && data.profiles) {
+      if (data && (data.products || data.masters)) {
         if (confirm("Importing backup will replace all current data. Proceed?")) {
-          
+
           if (firebaseService.active) {
-            // Upload entire backup to Cloud Firestore
             alert("Uploading backup data to cloud Firestore. This might take a few moments...");
-            for (const p of data.products) {
-              await firebaseService.saveProduct(p);
-            }
-            for (const [name, prof] of Object.entries(data.profiles)) {
-              await firebaseService.saveProfile(name, prof);
-            }
-            if (data.settings) {
-              await firebaseService.saveSettings(data.settings);
-            }
-            if (data.restockLogs) {
-              for (const log of data.restockLogs) {
-                await firebaseService.saveRestockLogDirect(log);
-              }
-            }
+            for (const c of (data.collections || [])) await firebaseService.saveCollection(c);
+            for (const b of (data.bottleTypes || [])) await firebaseService.saveBottleType(b);
+            for (const m of (data.masters || [])) await firebaseService.saveMaster(m);
+            for (const p of (data.products || [])) await firebaseService.saveProduct(p);
+            for (const [id, prof] of Object.entries(data.profiles || {})) await firebaseService.saveProfile(id, prof);
+            for (const log of (data.restockLogs || [])) await firebaseService.saveRestockLogDirect(log);
+            if (data.settingsBusiness) await firebaseService.saveSettingsBusiness(data.settingsBusiness);
+            if (data.settingsCatalog)  await firebaseService.saveSettingsCatalog(data.settingsCatalog);
+            if (data.settingsAuth)     await firebaseService.saveSettingsAuth(data.settingsAuth);
             alert("Backup uploaded to Firebase successfully!");
           } else {
-            // Update local storage
-            state.products = data.products;
-            state.profiles = data.profiles;
+            state.products    = data.products    || [];
+            state.masters     = data.masters     || [];
             state.restockLogs = data.restockLogs || [];
-            
-            localStorage.setItem("attar_products", JSON.stringify(state.products));
-            localStorage.setItem("attar_profiles", JSON.stringify(state.profiles));
-            localStorage.setItem("attar_restocks", JSON.stringify(state.restockLogs));
-            if (data.settings) {
-              state.settings = data.settings;
-              localStorage.setItem("attar_settings", JSON.stringify(state.settings));
-              const markupInput = document.getElementById("settings-default-markup");
-              if (markupInput) {
-                markupInput.value = state.settings.defaultMarkup;
-              }
-            }
-            
+            state.profiles    = data.profiles    || {};
+            state.transactions= data.transactions|| [];
+            state.withdrawals = data.withdrawals || [];
+            state.collections = data.collections || [...window.DEFAULT_COLLECTIONS];
+            state.bottleTypes = data.bottleTypes || [...window.DEFAULT_BOTTLE_TYPES];
+            if (data.settingsBusiness) state.settingsBusiness = { ...state.settingsBusiness, ...data.settingsBusiness };
+            if (data.settingsCatalog)  state.settingsCatalog  = { ...state.settingsCatalog,  ...data.settingsCatalog  };
+            // Never overwrite a real passcode from a backup — keep current.
+            persistAllLocal();
+            const markupInput = document.getElementById("settings-default-markup");
+            if (markupInput) markupInput.value = state.settingsBusiness.defaultMarkup;
             recalculateAllProducts();
             switchTab(activeTab);
             alert("Local database backup imported successfully!");
@@ -2388,16 +2533,15 @@ function resetDemoData() {
   if (confirm("Are you sure you want to reset everything back to the default demo data? This will overwrite your current configuration!")) {
     cleanupFirebaseSync();
     firebaseService.clearConfig();
-    localStorage.removeItem("firebase_config");
-    localStorage.removeItem("attar_masters");
-    localStorage.removeItem("attar_products");
-    localStorage.removeItem("attar_profiles");
-    localStorage.removeItem("attar_restocks");
-    localStorage.removeItem("attar_transactions");
-    localStorage.removeItem("attar_withdrawals");
-    localStorage.removeItem("attar_settings");
-    
-    // Clear forms inputs
+    // Wipe every v5 + v6 key
+    [
+      "firebase_config", "attar_bootstrap_v6", "attar_schema_version",
+      "attar_masters","attar_products","attar_profiles","attar_restocks",
+      "attar_transactions","attar_withdrawals","attar_settings",
+      "attar_collections","attar_bottle_types",
+      "attar_settings_business","attar_settings_catalog","attar_settings_auth"
+    ].forEach(k => localStorage.removeItem(k));
+
     document.getElementById("fb-apikey").value = "";
     document.getElementById("fb-authdomain").value = "";
     document.getElementById("fb-projectid").value = "";
@@ -2408,6 +2552,8 @@ function resetDemoData() {
     state.masters = [];
     state.transactions = [];
     state.withdrawals = [];
+    state.collections = [];
+    state.bottleTypes = [];
 
     loadLocalData();
     alert("Application reset to local demo defaults.");
@@ -2459,7 +2605,7 @@ function openTransactionModal(productId, type) {
   document.getElementById("tx-type").value = type;
 
   // Set product display text
-  document.getElementById("tx-product-display").innerText = `${name} (${size} • ${product.bottleType})`;
+  document.getElementById("tx-product-display").innerText = `${name} (${size} • ${getBottleTypeName(product.bottleTypeId)})`;
 
   // Pre-fill date with today's date
   dateInput.value = new Date().toISOString().split("T")[0];
@@ -2482,9 +2628,9 @@ function openTransactionModal(productId, type) {
   const batches = [];
   (state.restockLogs || []).forEach(log => {
     // Match log item by variantId or name+size
-    const item = (log.items || []).find(it => 
-      it.variantId === productId || 
-      (it.name.toLowerCase() === name.toLowerCase() && it.size === size && (it.bottleType || "Classic").toLowerCase() === (product.bottleType || "Classic").toLowerCase())
+    const item = (log.items || []).find(it =>
+      it.variantId === productId ||
+      (it.name.toLowerCase() === name.toLowerCase() && it.size === size)
     );
     if (item) {
       const remaining = getBatchRemainingStock(name, size, log.id);
@@ -2569,32 +2715,38 @@ async function submitTransactionForm(closeCallback) {
     return;
   }
 
-  const logId = `${type === "sale" ? "tx" : "wd"}_${Date.now()}`;
+  // v6: UUID-based ids, full lifecycle/audit fields, FK to variant + master.
+  const newUuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+  const nowIso = new Date().toISOString();
   const logEntry = {
-    id: logId,
+    id: `${type === "sale" ? "tx" : "wd"}_${newUuid}`,
     variantId: variantId,
+    masterId: product.masterId,
     date: dateVal,
     name: name,
     size: size,
-    collection: product.collection || "Fashion",
+    collectionId: product.collectionId,
+    collection: getCollectionName(product.collectionId),
     qty: qty,
     restockLogId: restockLogId,
-    notes: notes || (type === "sale" ? "Customer sale" : "Personal use")
+    notes: notes || (type === "sale" ? "Customer sale" : "Personal use"),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdBy: "local",
+    updatedBy: "local",
+    deletedAt: null
   };
 
   if (type === "sale") {
-    // Save locally first (optimistic UI)
     state.transactions.unshift(logEntry);
     localStorage.setItem("attar_transactions", JSON.stringify(state.transactions));
-    
     if (firebaseService.active) {
       try {
         await firebaseService.saveTransaction(logEntry);
       } catch (err) {
         console.error("Cloud logging failed:", err);
         alert("Failed to log transaction to cloud: " + err.message);
-        // Rollback
-        state.transactions = state.transactions.filter(tx => tx.id !== logId);
+        state.transactions = state.transactions.filter(tx => tx.id !== logEntry.id);
         localStorage.setItem("attar_transactions", JSON.stringify(state.transactions));
         recalculateAllProducts();
         renderActiveTab();
@@ -2602,18 +2754,15 @@ async function submitTransactionForm(closeCallback) {
       }
     }
   } else {
-    // Save locally first (optimistic UI)
     state.withdrawals.unshift(logEntry);
     localStorage.setItem("attar_withdrawals", JSON.stringify(state.withdrawals));
-    
     if (firebaseService.active) {
       try {
         await firebaseService.saveWithdrawal(logEntry);
       } catch (err) {
         console.error("Cloud logging failed:", err);
         alert("Failed to log withdrawal to cloud: " + err.message);
-        // Rollback
-        state.withdrawals = state.withdrawals.filter(wd => wd.id !== logId);
+        state.withdrawals = state.withdrawals.filter(wd => wd.id !== logEntry.id);
         localStorage.setItem("attar_withdrawals", JSON.stringify(state.withdrawals));
         recalculateAllProducts();
         renderActiveTab();
@@ -2625,7 +2774,7 @@ async function submitTransactionForm(closeCallback) {
   closeCallback();
   recalculateAllProducts();
   renderActiveTab();
-  
+
   alert(`Successfully logged ${type === "sale" ? "sale" : "personal usage"} for ${name}!`);
 }
 
@@ -2849,14 +2998,13 @@ function renderWithdrawalLogs() {
   });
 }
 
-// --- Bottle Types Management Helpers ---
+// --- Bottle Types & Collections (Settings UI) ---
 function renderBottleTypesSettings() {
   const container = document.getElementById("settings-bottle-types-container");
   if (!container) return;
   container.innerHTML = "";
 
-  const types = state.settings.bottleTypes || ["Voyage", "Classic", "Luxury"];
-  types.forEach(type => {
+  (state.bottleTypes || []).forEach(t => {
     const chip = document.createElement("span");
     chip.className = "badge";
     chip.style.display = "inline-flex";
@@ -2870,41 +3018,87 @@ function renderBottleTypesSettings() {
     chip.style.borderRadius = "20px";
 
     chip.innerHTML = `
-      <span>${type}</span>
-      <button class="delete-type-btn" data-type="${type}" style="background: none; border: none; color: var(--color-outofstock-text); cursor: pointer; font-weight: bold; font-size: 13px; padding: 0; line-height: 1;">×</button>
+      <span>${t.name}</span>
+      <button class="delete-type-btn" data-id="${t.id}" style="background: none; border: none; color: var(--color-outofstock-text); cursor: pointer; font-weight: bold; font-size: 13px; padding: 0; line-height: 1;">×</button>
     `;
 
     chip.querySelector(".delete-type-btn").addEventListener("click", () => {
-      removeBottleType(type);
+      removeBottleType(t.id);
     });
 
     container.appendChild(chip);
   });
 }
 
-async function removeBottleType(type) {
-  const currentTypes = state.settings.bottleTypes || ["Voyage", "Classic", "Luxury"];
-  if (currentTypes.length <= 1) {
+function renderCollectionsSettings() {
+  const container = document.getElementById("settings-collections-container");
+  if (!container) return;
+  container.innerHTML = "";
+
+  (state.collections || [])
+    .slice()
+    .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99))
+    .forEach(c => {
+      const chip = document.createElement("span");
+      chip.className = "badge";
+      chip.style.display = "inline-flex";
+      chip.style.alignItems = "center";
+      chip.style.gap = "6px";
+      chip.style.padding = "6px 12px";
+      chip.style.fontSize = "12px";
+      chip.style.background = "rgba(95, 158, 160, 0.1)";
+      chip.style.border = "1px solid rgba(95, 158, 160, 0.2)";
+      chip.style.color = "var(--color-emerald, #2f6f5e)";
+      chip.style.borderRadius = "20px";
+
+      chip.innerHTML = `
+        <span>${c.name}</span>
+        <button class="delete-col-btn" data-id="${c.id}" style="background: none; border: none; color: var(--color-outofstock-text); cursor: pointer; font-weight: bold; font-size: 13px; padding: 0; line-height: 1;">×</button>
+      `;
+
+      chip.querySelector(".delete-col-btn").addEventListener("click", () => {
+        removeCollection(c.id);
+      });
+
+      container.appendChild(chip);
+    });
+}
+
+async function removeBottleType(id) {
+  if ((state.bottleTypes || []).length <= 1) {
     alert("You must keep at least one bottle type.");
     return;
   }
-  
-  if (confirm(`Are you sure you want to delete the bottle type '${type}'? (Existing products with this type will keep it until edited).`)) {
-    state.settings.bottleTypes = currentTypes.filter(t => t !== type);
-    
-    if (firebaseService.active) {
-      try {
-        await firebaseService.saveSettings(state.settings);
-      } catch (err) {
-        console.error("Failed to save settings:", err);
-      }
-    } else {
-      localStorage.setItem("attar_settings", JSON.stringify(state.settings));
-      renderBottleTypesSettings();
-      refreshRestockSelectors();
-      renderStockTable();
-    }
+  const t = state.bottleTypes.find(x => x.id === id);
+  if (!t) return;
+  if (!confirm(`Delete bottle type '${t.name}'? (Existing products keep it until edited.)`)) return;
+
+  state.bottleTypes = state.bottleTypes.filter(x => x.id !== id);
+  if (firebaseService.active) {
+    try { await firebaseService.deleteBottleType(id); } catch (e) { console.error("Cloud delete failed:", e); }
   }
+  localStorage.setItem("attar_bottle_types", JSON.stringify(state.bottleTypes));
+  renderBottleTypesSettings();
+  refreshRestockSelectors();
+  renderStockTable();
+  renderReleaseManagement();
+}
+
+async function removeCollection(id) {
+  const inUse = state.masters.some(m => m.collectionId === id) ||
+                state.products.some(p => p.collectionId === id);
+  if (inUse) {
+    alert("Cannot delete: this collection is referenced by masters or variants. Reassign them first.");
+    return;
+  }
+  if (!confirm("Delete this collection?")) return;
+  state.collections = state.collections.filter(x => x.id !== id);
+  if (firebaseService.active) {
+    try { await firebaseService.deleteCollection(id); } catch (e) { console.error("Cloud delete failed:", e); }
+  }
+  localStorage.setItem("attar_collections", JSON.stringify(state.collections));
+  renderCollectionsSettings();
+  renderReleaseManagement();
 }
 
 async function addBottleType() {
@@ -2912,28 +3106,33 @@ async function addBottleType() {
   if (!input) return;
   const val = input.value.trim();
   if (!val) return;
-  
-  const currentTypes = state.settings.bottleTypes || ["Voyage", "Classic", "Luxury"];
-  if (currentTypes.map(t => t.toLowerCase()).includes(val.toLowerCase())) {
+  if (state.bottleTypes.some(t => t.name.toLowerCase() === val.toLowerCase())) {
     alert(`Bottle type '${val}' already exists.`);
     return;
   }
-  
-  state.settings.bottleTypes = [...currentTypes, val];
+  const newUuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+  const nowIso = new Date().toISOString();
+  const newType = {
+    id: `bt_${newUuid}`,
+    name: val,
+    capacityMl: 0,
+    costMultiplier: 1.0,
+    createdAt: nowIso, updatedAt: nowIso,
+    createdBy: "local", updatedBy: "local",
+    deletedAt: null
+  };
+  state.bottleTypes.push(newType);
   input.value = "";
-  
+
   if (firebaseService.active) {
-    try {
-      await firebaseService.saveSettings(state.settings);
-    } catch (err) {
-      console.error("Failed to save settings:", err);
-    }
-  } else {
-    localStorage.setItem("attar_settings", JSON.stringify(state.settings));
-    renderBottleTypesSettings();
-    refreshRestockSelectors();
-    renderStockTable();
+    try { await firebaseService.saveBottleType(newType); }
+    catch (e) { console.error("Cloud save failed:", e); }
   }
+  localStorage.setItem("attar_bottle_types", JSON.stringify(state.bottleTypes));
+  renderBottleTypesSettings();
+  refreshRestockSelectors();
+  renderStockTable();
+  renderReleaseManagement();
 }
 
 // --- Release Builder Page Helpers & Handlers ---
@@ -3007,16 +3206,20 @@ function initReleaseBuilderPage() {
 }
 
 function renderReleaseManagement() {
-  // Populate Collection Dropdown for Master Builder
+  // Populate Collection Dropdown for Master Builder — sourced from the
+  // collections entity, plus an "ad-hoc new collection" option that creates
+  // an entry on the fly.
   const masterColSelector = document.getElementById("master-collection-selector");
   if (masterColSelector) {
-    const collections = [...new Set(state.masters.map(m => m.collection).filter(Boolean))].sort();
+    const currentVal = masterColSelector.value;
     let opts = `<option value="">-- Choose Collection --</option>`;
-    collections.forEach(c => {
-      opts += `<option value="${c}">${c}</option>`;
-    });
+    (state.collections || [])
+      .slice()
+      .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99))
+      .forEach(c => { opts += `<option value="${c.id}">${c.name}</option>`; });
     opts += `<option value="__NEW_COL__" style="color: var(--color-gold); font-weight: bold;">+ New Collection...</option>`;
     masterColSelector.innerHTML = opts;
+    if (currentVal) masterColSelector.value = currentVal;
   }
 
   // Populate Base Attar selector for Variant Builder
@@ -3025,7 +3228,7 @@ function renderReleaseManagement() {
     const currentVal = variantMasterSelect.value;
     let opts = `<option value="">-- Choose Base Attar --</option>`;
     state.masters.forEach(m => {
-      opts += `<option value="${m.id}">${m.name} (${m.collection})</option>`;
+      opts += `<option value="${m.id}">${m.name} (${getCollectionName(m.collectionId)})</option>`;
     });
     variantMasterSelect.innerHTML = opts;
     if (currentVal && state.masters.find(m => m.id === currentVal)) {
@@ -3034,15 +3237,14 @@ function renderReleaseManagement() {
     }
   }
 
-  // Populate Bottle Type selector
+  // Populate Bottle Type selector — sourced from the bottleTypes entity
   const variantBottleSelector = document.getElementById("variant-bottle-selector");
   if (variantBottleSelector) {
-    const types = state.settings.bottleTypes || ["Voyage", "Classic", "Luxury"];
+    const currentVal = variantBottleSelector.value;
     let opts = "";
-    types.forEach(t => {
-      opts += `<option value="${t}">${t}</option>`;
-    });
+    (state.bottleTypes || []).forEach(t => { opts += `<option value="${t.id}">${t.name}</option>`; });
     variantBottleSelector.innerHTML = opts;
+    if (currentVal) variantBottleSelector.value = currentVal;
   }
 }
 
@@ -3050,9 +3252,10 @@ function renderSelectedMasterDetails(masterId) {
   const master = state.masters.find(m => m.id === masterId);
   if (!master) return;
 
-  document.getElementById("selected-master-col").innerText = master.collection;
-  
-  const profile = state.profiles[master.name];
+  document.getElementById("selected-master-col").innerText = getCollectionName(master.collectionId);
+
+  // v6: profile is keyed by masterId, not by name
+  const profile = state.profiles[master.id];
   const notesEl = document.getElementById("selected-master-notes");
   if (profile) {
     notesEl.innerText = `${profile.family || 'No Family'} | Longevity: ${profile.longevity || 'N/A'} | Projection: ${profile.projection || 'N/A'}`;
@@ -3060,10 +3263,9 @@ function renderSelectedMasterDetails(masterId) {
     notesEl.innerText = "No olfactory profile configured yet.";
   }
 
-  // Populate existing variants
   const tbody = document.getElementById("existing-variants-tbody");
   tbody.innerHTML = "";
-  
+
   const variants = state.products.filter(p => p.masterId === masterId);
   if (variants.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--color-text-muted);">No variants registered yet. Create one below.</td></tr>`;
@@ -3074,7 +3276,7 @@ function renderSelectedMasterDetails(masterId) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td>${v.size}</td>
-      <td><span class="badge badge-collection">${v.bottleType}</span></td>
+      <td><span class="badge badge-collection">${getBottleTypeName(v.bottleTypeId)}</span></td>
       <td style="font-family: monospace;">RM${Number(v.retailPriceMYR || 0).toFixed(2)}</td>
       <td style="font-family: monospace;">$${Number(v.unitPriceUSD || 0).toFixed(2)}</td>
       <td style="text-align: center;">${v.inStock > 0 ? `<span class="badge instock">${v.inStock}</span>` : `<span class="badge outofstock">0</span>`}</td>
@@ -3095,21 +3297,55 @@ async function submitMasterForm() {
   const name = document.getElementById("master-name").value.trim();
   const colSelector = document.getElementById("master-collection-selector");
   const colInput = document.getElementById("master-collection-input");
-  
-  let collection = colSelector.value === "__NEW_COL__" ? colInput.value.trim() : colSelector.value;
-  if (!name || !collection) {
+
+  // v6: collection is an FK to a Collection entity, optionally auto-created
+  let collectionId = colSelector.value;
+  if (collectionId === "__NEW_COL__") {
+    const newName = colInput.value.trim();
+    if (!newName) { alert("Please enter a name for the new collection."); return; }
+    collectionId = slugify(newName);
+    if (state.collections.find(c => c.id === collectionId)) {
+      // re-use existing
+    } else {
+      const newCol = {
+        id: collectionId,
+        name: newName,
+        description: "",
+        sortOrder: (state.collections.length || 0) + 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        createdBy: "local",
+        updatedBy: "local",
+        deletedAt: null
+      };
+      state.collections.push(newCol);
+      localStorage.setItem("attar_collections", JSON.stringify(state.collections));
+      if (firebaseService.active) await firebaseService.saveCollection(newCol);
+    }
+  }
+  if (!name || !collectionId) {
     alert("Please fill in Name and Collection.");
     return;
   }
 
-  // Check duplicate master name
   if (state.masters.find(m => m.name.toLowerCase() === name.toLowerCase())) {
     alert(`A master attar with the name "${name}" already exists.`);
     return;
   }
 
-  const masterId = `master_${Date.now()}`;
-  const newMaster = { id: masterId, name, collection };
+  const newUuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+  const nowIso = new Date().toISOString();
+  const masterId = `master_${newUuid}`;
+  const newMaster = {
+    id: masterId,
+    name,
+    collectionId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdBy: "local",
+    updatedBy: "local",
+    deletedAt: null
+  };
 
   // Profile data
   const family = document.getElementById("master-family").value.trim() || "TBD";
@@ -3122,20 +3358,15 @@ async function submitMasterForm() {
   const season = document.getElementById("master-season").value.trim() || "All Seasons";
 
   const newProfile = {
-    family,
-    top,
-    heart,
-    base,
-    longevity,
-    projection,
-    season,
-    description,
-    images: []
+    family, top, heart, base, longevity, projection, season, description,
+    images: [],
+    updatedAt: nowIso,
+    updatedBy: "local"
   };
 
-  // Save state
+  // Save state — profile is keyed by masterId
   state.masters.push(newMaster);
-  state.profiles[name] = newProfile;
+  state.profiles[masterId] = newProfile;
 
   localStorage.setItem("attar_masters", JSON.stringify(state.masters));
   localStorage.setItem("attar_profiles", JSON.stringify(state.profiles));
@@ -3143,7 +3374,7 @@ async function submitMasterForm() {
   if (firebaseService.active) {
     try {
       await firebaseService.saveMaster(newMaster);
-      await firebaseService.saveProfile(name, newProfile);
+      await firebaseService.saveProfile(masterId, newProfile);
     } catch (err) {
       console.error("Firebase save master/profile failed:", err);
     }
@@ -3169,37 +3400,42 @@ async function submitVariantForm() {
   const sizeSelector = document.getElementById("variant-size-selector");
   const sizeInput = document.getElementById("variant-size-input");
   const size = sizeSelector.value === "__CUSTOM__" ? sizeInput.value.trim() : sizeSelector.value;
-  
-  const bottleType = document.getElementById("variant-bottle-selector").value;
 
-  if (!size || !bottleType) {
+  const bottleTypeId = document.getElementById("variant-bottle-selector").value;
+
+  if (!size || !bottleTypeId) {
     alert("Please fill in size and bottle type.");
     return;
   }
 
-  // Check duplicate variant
-  const existing = state.products.find(p => p.masterId === masterId && p.size.toLowerCase() === size.toLowerCase() && p.bottleType === bottleType);
+  // Duplicate check uses bottleTypeId (FK), not legacy string bottleType
+  const existing = state.products.find(p => p.masterId === masterId && p.size.toLowerCase() === size.toLowerCase() && p.bottleTypeId === bottleTypeId);
   if (existing) {
-    alert(`A variant for "${master.name}" with size ${size} and bottle type "${bottleType}" already exists.`);
+    alert(`A variant for "${master.name}" with size ${size} and bottle type "${getBottleTypeName(bottleTypeId)}" already exists.`);
     return;
   }
 
-  const variantId = `variant_${master.name.toLowerCase().replace(/\s+/g, "_")}_${size.toLowerCase()}_${bottleType.toLowerCase()}_${Date.now()}`;
-  
+  const newUuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+  const nowIso = new Date().toISOString();
+  const variantId = `variant_${newUuid}`;
+
   const newVariant = {
     id: variantId,
     masterId: masterId,
     name: master.name,
     size: size,
-    collection: master.collection,
-    bottleType: bottleType,
-    prevStock: 0,
-    buy: 0,
-    sold: 0,
-    personal: 0,
+    collectionId: master.collectionId,
+    bottleTypeId: bottleTypeId,
+    openingStock: 0,
     costPriceMYR: 0,
     unitPriceUSD: 0,
-    retailPriceMYR: 0
+    retailPriceMYR: 0,
+    discountPriceMYR: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdBy: "local",
+    updatedBy: "local",
+    deletedAt: null
   };
 
   state.products.push(newVariant);
@@ -3213,7 +3449,6 @@ async function submitVariantForm() {
     }
   }
 
-  // Reset form inputs except master select
   document.getElementById("variant-size-selector").value = "3ml";
   sizeInput.style.display = "none";
   sizeInput.value = "";
@@ -3226,11 +3461,13 @@ async function deleteVariant(variantId) {
   const variant = state.products.find(p => p.id === variantId);
   if (!variant) return;
 
-  if (confirm(`Are you sure you want to delete the variant "${variant.name} (${variant.size} • ${variant.bottleType})"?`)) {
-    // Check if it has transactions
-    const hasTxs = (state.transactions || []).some(t => t.name.toLowerCase() === variant.name.toLowerCase() && t.size === variant.size);
-    const hasWds = (state.withdrawals || []).some(w => w.name.toLowerCase() === variant.name.toLowerCase() && w.size === variant.size);
-    const hasRestocks = (state.restockLogs || []).some(r => (r.items || []).some(it => it.name.toLowerCase() === variant.name.toLowerCase() && it.size === variant.size));
+  if (confirm(`Are you sure you want to delete the variant "${variant.name} (${variant.size} • ${getBottleTypeName(variant.bottleTypeId)})"?`)) {
+    const hasTxs = (state.transactions || []).some(t =>
+      (t.variantId === variantId) || (t.name.toLowerCase() === variant.name.toLowerCase() && t.size === variant.size));
+    const hasWds = (state.withdrawals || []).some(w =>
+      (w.variantId === variantId) || (w.name.toLowerCase() === variant.name.toLowerCase() && w.size === variant.size));
+    const hasRestocks = (state.restockLogs || []).some(r => (r.items || []).some(it =>
+      (it.variantId === variantId) || (it.name.toLowerCase() === variant.name.toLowerCase() && it.size === variant.size)));
 
     if (hasTxs || hasWds || hasRestocks) {
       alert("Cannot delete variant because it has active logs (restocks, sales, or withdrawals) associated with it. Delete the logs first.");

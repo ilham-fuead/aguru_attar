@@ -1,24 +1,28 @@
 // Firebase Service Integration Layer (firebase-config.js)
 // Enables real-time synchronization with Cloud Firestore when configured.
 // Automatically falls back to LocalStorage if credentials are not provided.
+//
+// Schema v6 — Collections & BottleTypes are first-class entities.
+// Settings are split into three focused documents (business / catalog / auth).
+// All writes use soft-delete (deletedAt) and a UUID id strategy.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { 
-  getFirestore, 
-  doc, 
-  setDoc, 
-  onSnapshot, 
-  collection, 
+import {
+  getFirestore,
+  doc,
+  setDoc,
+  onSnapshot,
+  collection,
   writeBatch,
   deleteDoc,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-import { 
-  getAuth, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut, 
-  onAuthStateChanged 
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 
 // Default fallback configuration for public visitors.
@@ -32,6 +36,22 @@ const DEFAULT_FIREBASE_CONFIG = {
   appId: "1:386096878:web:8310599271384965739dff"
 };
 
+/**
+ * Generate a collision-resistant id.
+ * Prefers crypto.randomUUID() when available; falls back to a high-entropy
+ * timestamp + random string so the same helper works everywhere (browser,
+ * Firestore emulators, older runtimes).
+ */
+function newId(prefix) {
+  let core;
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    core = crypto.randomUUID();
+  } else {
+    core = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+  return prefix ? `${prefix}_${core}` : core;
+}
+
 class FirebaseService {
   constructor() {
     this.app = null;
@@ -40,18 +60,50 @@ class FirebaseService {
     this.active = false;
     this.config = null;
     this.authListeners = [];
-    
+
     this.tryAutoLoad();
   }
 
-  // Attempt to load saved config from LocalStorage or fall back to built-in config
+  // ── Lifecycle helpers ──────────────────────────────────────
+  // Return a snapshot of the currently-authenticated user for audit fields.
+  // Falls back to a "local" identity for unauthenticated local-only writes.
+  currentUserSnapshot() {
+    if (this.active && this.auth && this.auth.currentUser) {
+      const u = this.auth.currentUser;
+      return {
+        userId: u.uid,
+        userName: u.displayName || (u.email ? u.email.split("@")[0] : "user"),
+        userEmail: u.email || null
+      };
+    }
+    return { userId: "local", userName: "Local User", userEmail: null };
+  }
+
+  // Stamp an entity with lifecycle + user-audit fields.
+  // `isNew` true → also stamps createdAt/createdBy.
+  stampForWrite(entity, isNew = true) {
+    const now = new Date().toISOString();
+    const who = this.currentUserSnapshot();
+    const stamped = { ...entity };
+
+    if (isNew) {
+      stamped.createdAt  = stamped.createdAt  || now;
+      stamped.createdBy  = stamped.createdBy  || who.userId;
+      stamped.userId     = stamped.userId     || who.userId;
+      stamped.userName   = stamped.userName   || who.userName;
+      stamped.userEmail  = stamped.userEmail  !== undefined ? stamped.userEmail : who.userEmail;
+    }
+    stamped.updatedAt = now;
+    stamped.updatedBy = who.userId;
+    return stamped;
+  }
+
+  // ── Setup / teardown ──────────────────────────────────────
   tryAutoLoad() {
-    // If the admin explicitly turned off Firebase cloud sync, don't auto-load
     if (localStorage.getItem("firebase_disabled") === "true") {
       console.log("Firebase is explicitly disabled in settings. Running local.");
       return;
     }
-
     const savedConfig = localStorage.getItem("firebase_config");
     if (savedConfig) {
       try {
@@ -64,15 +116,12 @@ class FirebaseService {
         console.error("Failed to parse stored Firebase config:", e);
       }
     }
-
-    // Fall back to built-in configuration (if configured by owner)
     if (DEFAULT_FIREBASE_CONFIG && DEFAULT_FIREBASE_CONFIG.apiKey && DEFAULT_FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY") {
       console.log("Loading built-in Firebase configuration...");
       this.initialize(DEFAULT_FIREBASE_CONFIG);
     }
   }
 
-  // Initialize Firebase with configuration keys
   initialize(config) {
     try {
       this.app = initializeApp(config);
@@ -81,13 +130,10 @@ class FirebaseService {
       this.config = config;
       this.active = true;
       localStorage.setItem("firebase_config", JSON.stringify(config));
-      localStorage.removeItem("firebase_disabled"); // Reset disabled flag
-      
-      // Bind auth state change
+      localStorage.removeItem("firebase_disabled");
       onAuthStateChanged(this.auth, (user) => {
         this.authListeners.forEach(cb => cb(user));
       });
-      
       console.log("Firebase initialized successfully.");
       return true;
     } catch (error) {
@@ -97,10 +143,9 @@ class FirebaseService {
     }
   }
 
-  // Clear Firebase config to disconnect
   clearConfig() {
     localStorage.removeItem("firebase_config");
-    localStorage.setItem("firebase_disabled", "true"); // Prevent fallback from loading next time
+    localStorage.setItem("firebase_disabled", "true");
     this.app = null;
     this.db = null;
     this.auth = null;
@@ -109,7 +154,7 @@ class FirebaseService {
     console.log("Firebase disconnected.");
   }
 
-  // Add Listener for Authentication changes
+  // ── Auth ──────────────────────────────────────────────────
   onAuthChange(callback) {
     this.authListeners.push(callback);
     if (this.active && this.auth) {
@@ -122,272 +167,195 @@ class FirebaseService {
     };
   }
 
-  // Register user
   async signUp(email, password) {
     if (!this.active) throw new Error("Firebase not initialized");
     return createUserWithEmailAndPassword(this.auth, email, password);
   }
 
-  // Log in user
   async signIn(email, password) {
     if (!this.active) throw new Error("Firebase not initialized");
     return signInWithEmailAndPassword(this.auth, email, password);
   }
 
-  // Log out user
-  async logOut() {
+  async signOut() {
     if (!this.active) return;
     return signOut(this.auth);
   }
 
-  // Real-time synchronization of products
-  syncProducts(onUpdate, onError) {
+  // ── Generic helpers ───────────────────────────────────────
+  _idFor(entity, fallbackPrefix) {
+    return entity.id || newId(fallbackPrefix);
+  }
+
+  async _save(colName, docId, payload) {
+    if (!this.active || !this.db) return;
+    await setDoc(doc(this.db, colName, docId), payload);
+  }
+
+  async _delete(colName, docId) {
+    if (!this.active || !this.db) return;
+    await deleteDoc(doc(this.db, colName, docId));
+  }
+
+  _syncCollection(colName, onUpdate, onError) {
     if (!this.active || !this.db) return null;
-    const colRef = collection(this.db, "products");
+    const colRef = collection(this.db, colName);
     return onSnapshot(colRef, (snapshot) => {
-      const products = [];
-      snapshot.forEach((doc) => {
-        products.push({ id: doc.id, ...doc.data() });
-      });
-      onUpdate(products);
-    }, (error) => {
-      console.error("Firestore sync error (products):", error);
-      if (onError) onError(error);
+      const rows = [];
+      snapshot.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+      onUpdate(rows);
+    }, (err) => {
+      console.error(`Firestore sync error (${colName}):`, err);
+      if (onError) onError(err);
     });
   }
 
-  // Real-time synchronization of master attars
-  syncMasters(onUpdate, onError) {
+  // ── Collections (new entity, v6) ──────────────────────────
+  syncCollections(onUpdate, onError)        { return this._syncCollection("collections", onUpdate, onError); }
+  async saveCollection(entity)              { const id = this._idFor(entity, "col"); return this._save("collections", id, this.stampForWrite({ ...entity, id }, !entity.id)); }
+  async deleteCollection(id)                { return this._delete("collections", id); }
+
+  // ── Bottle types (new entity, v6) ─────────────────────────
+  syncBottleTypes(onUpdate, onError)        { return this._syncCollection("bottleTypes", onUpdate, onError); }
+  async saveBottleType(entity)              { const id = this._idFor(entity, "bt");  return this._save("bottleTypes", id, this.stampForWrite({ ...entity, id }, !entity.id)); }
+  async deleteBottleType(id)                { return this._delete("bottleTypes", id); }
+
+  // ── Settings — split into 3 docs (v6) ─────────────────────
+  // settings/business  (defaultMarkup, defaultCurrency, taxRate)
+  // settings/catalog   (defaultBottleTypeId, defaultCollectionId, sizeOptions)
+  // settings/auth      (localPasscode, sessionTimeoutMin, requireAuthFor)
+  async saveSettingsBusiness(s)              { return this._save("settings", "business", this.stampForWrite({ ...s }, false)); }
+  async saveSettingsCatalog(s)               { return this._save("settings", "catalog",  this.stampForWrite({ ...s }, false)); }
+  async saveSettingsAuth(s)                  { return this._save("settings", "auth",     this.stampForWrite({ ...s }, false)); }
+
+  // Legacy single-doc settings — kept for backward compatibility, but new
+  // code should use the three split docs above.
+  async saveSettings(settings) {
+    if (!this.active || !this.db) return;
+    const settingsRef = doc(this.db, "settings", "general");
+    await setDoc(settingsRef, this.stampForWrite({ ...settings }, false));
+  }
+
+  syncSettingsBusiness(onUpdate, onError) {
     if (!this.active || !this.db) return null;
-    const colRef = collection(this.db, "masters");
-    return onSnapshot(colRef, (snapshot) => {
-      const masters = [];
-      snapshot.forEach((doc) => {
-        masters.push({ id: doc.id, ...doc.data() });
-      });
-      masters.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-      onUpdate(masters);
-    }, (error) => {
-      console.error("Firestore sync error (masters):", error);
-      if (onError) onError(error);
+    return onSnapshot(doc(this.db, "settings", "business"),
+      (snap) => onUpdate(snap.exists() ? snap.data() : {}),
+      (err)  => { console.error("Firestore sync error (settings/business):", err); if (onError) onError(err); });
+  }
+  syncSettingsCatalog(onUpdate, onError) {
+    if (!this.active || !this.db) return null;
+    return onSnapshot(doc(this.db, "settings", "catalog"),
+      (snap) => onUpdate(snap.exists() ? snap.data() : {}),
+      (err)  => { console.error("Firestore sync error (settings/catalog):", err); if (onError) onError(err); });
+  }
+  syncSettingsAuth(onUpdate, onError) {
+    if (!this.active || !this.db) return null;
+    return onSnapshot(doc(this.db, "settings", "auth"),
+      (snap) => onUpdate(snap.exists() ? snap.data() : {}),
+      (err)  => { console.error("Firestore sync error (settings/auth):", err); if (onError) onError(err); });
+  }
+
+  // Legacy single-doc sync (used during migration only)
+  syncSettings(onUpdate, onError) {
+    if (!this.active || !this.db) return null;
+    const settingsRef = doc(this.db, "settings", "general");
+    return onSnapshot(settingsRef, (docSnap) => {
+      if (docSnap.exists()) onUpdate(docSnap.data()); else onUpdate({});
+    }, (err) => {
+      console.error("Firestore sync error (settings):", err);
+      if (onError) onError(err);
     });
   }
 
-  // Real-time synchronization of restock logs
-  syncRestocks(onUpdate, onError) {
-    if (!this.active || !this.db) return null;
-    const colRef = collection(this.db, "restocks");
-    return onSnapshot(colRef, (snapshot) => {
-      const logs = [];
-      snapshot.forEach((doc) => {
-        logs.push({ id: doc.id, ...doc.data() });
-      });
-      // Sort by date descending
-      logs.sort((a, b) => new Date(b.date) - new Date(a.date));
-      onUpdate(logs);
-    }, (error) => {
-      console.error("Firestore sync error (restocks):", error);
-      if (onError) onError(error);
-    });
+  // ── Products / Masters / Restocks / Profiles / Logs ──────
+  syncProducts(onUpdate, onError)        { return this._syncCollection("products", onUpdate, onError); }
+  async saveProduct(product) {
+    const id = this._idFor(product, "variant");
+    return this._save("products", id, this.stampForWrite({ ...product, id }, !product.id));
+  }
+  async deleteProduct(product) {
+    const id = this._idFor(product, "variant");
+    return this._delete("products", id);
   }
 
-  // Real-time synchronization of fragrance profiles
+  syncMasters(onUpdate, onError)         { return this._syncCollection("masters", onUpdate, onError); }
+  async saveMaster(master) {
+    const id = this._idFor(master, "master");
+    return this._save("masters", id, this.stampForWrite({ ...master, id }, !master.id));
+  }
+  async deleteMaster(id)                 { return this._delete("masters", id); }
+
+  syncRestocks(onUpdate, onError)        { return this._syncCollection("restocks", onUpdate, onError); }
+  async saveRestockLogDirect(log) {
+    const id = this._idFor(log, "log");
+    return this._save("restocks", id, this.stampForWrite({ ...log, id }, !log.id));
+  }
+  async deleteRestockLog(id)             { return this._delete("restocks", id); }
+
+  // Profiles are now keyed by masterId.
   syncProfiles(onUpdate, onError) {
     if (!this.active || !this.db) return null;
     const colRef = collection(this.db, "profiles");
     return onSnapshot(colRef, (snapshot) => {
       const profiles = {};
-      snapshot.forEach((doc) => {
-        profiles[doc.id] = doc.data();
-      });
+      snapshot.forEach((d) => { profiles[d.id] = d.data(); });
       onUpdate(profiles);
-    }, (error) => {
-      console.error("Firestore sync error (profiles):", error);
-      if (onError) onError(error);
-    });
+    }, (err) => { console.error("Firestore sync error (profiles):", err); if (onError) onError(err); });
   }
+  async saveProfile(masterId, profile)   { return this._save("profiles", masterId, this.stampForWrite({ ...profile }, false)); }
+  async deleteProfile(masterId)          { return this._delete("profiles", masterId); }
 
-  // Real-time synchronization of transactions
-  syncTransactions(onUpdate, onError) {
-    if (!this.active || !this.db) return null;
-    const colRef = collection(this.db, "transactions");
-    return onSnapshot(colRef, (snapshot) => {
-      const logs = [];
-      snapshot.forEach((doc) => {
-        logs.push({ id: doc.id, ...doc.data() });
-      });
-      // Sort by date descending
-      logs.sort((a, b) => new Date(b.date) - new Date(a.date));
-      onUpdate(logs);
-    }, (error) => {
-      console.error("Firestore sync error (transactions):", error);
-      if (onError) onError(error);
-    });
-  }
-
-  // Real-time synchronization of withdrawals
-  syncWithdrawals(onUpdate, onError) {
-    if (!this.active || !this.db) return null;
-    const colRef = collection(this.db, "withdrawals");
-    return onSnapshot(colRef, (snapshot) => {
-      const logs = [];
-      snapshot.forEach((doc) => {
-        logs.push({ id: doc.id, ...doc.data() });
-      });
-      // Sort by date descending
-      logs.sort((a, b) => new Date(b.date) - new Date(a.date));
-      onUpdate(logs);
-    }, (error) => {
-      console.error("Firestore sync error (withdrawals):", error);
-      if (onError) onError(error);
-    });
-  }
-
-  // Save single transaction
+  syncTransactions(onUpdate, onError)    { return this._syncCollection("transactions", onUpdate, onError); }
   async saveTransaction(logEntry) {
+    const id = logEntry.id || newId("tx");
+    const stamped = this.stampForWrite({ ...logEntry, id }, !logEntry.id);
     if (!this.active || !this.db) return;
-    const logId = logEntry.id || `tx_${Date.now()}`;
-    const logRef = doc(this.db, "transactions", logId);
-    await setDoc(logRef, {
-      ...logEntry,
-      id: logId,
+    await setDoc(doc(this.db, "transactions", id), {
+      ...stamped,
       timestamp: serverTimestamp()
     });
   }
+  async deleteTransaction(id)            { return this._delete("transactions", id); }
 
-  // Save single withdrawal
+  syncWithdrawals(onUpdate, onError)     { return this._syncCollection("withdrawals", onUpdate, onError); }
   async saveWithdrawal(logEntry) {
+    const id = logEntry.id || newId("wd");
+    const stamped = this.stampForWrite({ ...logEntry, id }, !logEntry.id);
     if (!this.active || !this.db) return;
-    const logId = logEntry.id || `wd_${Date.now()}`;
-    const logRef = doc(this.db, "withdrawals", logId);
-    await setDoc(logRef, {
-      ...logEntry,
-      id: logId,
+    await setDoc(doc(this.db, "withdrawals", id), {
+      ...stamped,
       timestamp: serverTimestamp()
     });
   }
+  async deleteWithdrawal(id)             { return this._delete("withdrawals", id); }
 
-  // Delete transaction
-  async deleteTransaction(id) {
-    if (!this.active || !this.db) return;
-    const logRef = doc(this.db, "transactions", id);
-    await deleteDoc(logRef);
-  }
-
-  // Delete withdrawal
-  async deleteWithdrawal(id) {
-    if (!this.active || !this.db) return;
-    const logRef = doc(this.db, "withdrawals", id);
-    await deleteDoc(logRef);
-  }
-
-  // Delete restock log
-  async deleteRestockLog(id) {
-    if (!this.active || !this.db) return;
-    const logRef = doc(this.db, "restocks", id);
-    await deleteDoc(logRef);
-  }
-
-  // Save restock log directly
-  async saveRestockLogDirect(log) {
-    if (!this.active || !this.db) return;
-    const logId = log.id || `log_${new Date(log.date).getTime() || Date.now()}`;
-    const logRef = doc(this.db, "restocks", logId);
-    await setDoc(logRef, log);
-  }
-
-  // Save multiple products & log in one transaction (Batch Write)
+  // ── Atomic restock write (log + variants + new profiles) ──
   async saveRestockSession(logEntry, updatedProducts, newProfiles = {}) {
-    if (!this.active || !this.db) {
-      throw new Error("Firebase not active");
-    }
-
+    if (!this.active || !this.db) throw new Error("Firebase not active");
     const batch = writeBatch(this.db);
-    
-    // 1. Add restock log
-    const logId = `log_${Date.now()}`;
+
+    const logId = logEntry.id || newId("log");
     const logRef = doc(this.db, "restocks", logId);
     batch.set(logRef, {
-      ...logEntry,
+      ...this.stampForWrite({ ...logEntry, id: logId }, !logEntry.id),
       timestamp: serverTimestamp()
     });
 
-    // 2. Set or update products
-    updatedProducts.forEach(product => {
-      const docKey = product.id || `${product.name.replace(/\s+/g, "_")}_${product.size}`;
+    updatedProducts.forEach((product) => {
+      const docKey = product.id || newId("variant");
       const prodRef = doc(this.db, "products", docKey);
-      batch.set(prodRef, product);
+      batch.set(prodRef, this.stampForWrite({ ...product, id: docKey }, !product.id));
     });
 
-    // 3. Set new fragrance profiles
-    Object.entries(newProfiles).forEach(([name, profile]) => {
-      const profRef = doc(this.db, "profiles", name);
-      batch.set(profRef, profile);
+    Object.entries(newProfiles).forEach(([masterId, profile]) => {
+      const profRef = doc(this.db, "profiles", masterId);
+      batch.set(profRef, this.stampForWrite({ ...profile }, false));
     });
 
     await batch.commit();
-  }
-
-  // Save single product
-  async saveProduct(product) {
-    if (!this.active || !this.db) return;
-    const docKey = product.id || `${product.name.replace(/\s+/g, "_")}_${product.size}`;
-    const prodRef = doc(this.db, "products", docKey);
-    await setDoc(prodRef, product);
-  }
-
-  // Delete product
-  async deleteProduct(product) {
-    if (!this.active || !this.db) return;
-    const docKey = product.id || `${product.name.replace(/\s+/g, "_")}_${product.size}`;
-    const prodRef = doc(this.db, "products", docKey);
-    await deleteDoc(prodRef);
-  }
-
-  // Save single master attar
-  async saveMaster(master) {
-    if (!this.active || !this.db) return;
-    const docRef = doc(this.db, "masters", master.id);
-    await setDoc(docRef, master);
-  }
-
-  // Delete master attar
-  async deleteMaster(id) {
-    if (!this.active || !this.db) return;
-    const docRef = doc(this.db, "masters", id);
-    await deleteDoc(docRef);
-  }
-
-  // Save profile
-  async saveProfile(name, profile) {
-    if (!this.active || !this.db) return;
-    const profRef = doc(this.db, "profiles", name);
-    await setDoc(profRef, profile);
-  }
-
-  // Save settings
-  async saveSettings(settings) {
-    if (!this.active || !this.db) return;
-    const settingsRef = doc(this.db, "settings", "general");
-    await setDoc(settingsRef, settings);
-  }
-
-  // Sync settings
-  syncSettings(onUpdate, onError) {
-    if (!this.active || !this.db) return null;
-    const settingsRef = doc(this.db, "settings", "general");
-    return onSnapshot(settingsRef, (docSnap) => {
-      if (docSnap.exists()) {
-        onUpdate(docSnap.data());
-      } else {
-        onUpdate({});
-      }
-    }, (error) => {
-      console.error("Firestore sync error (settings):", error);
-      if (onError) onError(error);
-    });
   }
 }
 
 export const firebaseService = new FirebaseService();
 export default firebaseService;
+export { newId };

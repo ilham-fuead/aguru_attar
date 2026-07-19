@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aguru Attar MY — Data Model (ERD)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=DM+Serif+Display&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --line: #e7e5e0;
+      --line-soft: #f0ede6;
+      --ink: #14171e;
+      --ink-2: #3a4256;
+      --muted: #7c7a72;
+      --primary: #c97b3f;        /* warm amber — matches the attar theme */
+      --primary-soft: #f5e6d4;
+      --gold: #b08d4a;
+      --emerald: #2f6f5e;
+      --rose: #b06367;
+      --indigo: #6366f1;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+    body {
+      font-family: 'Outfit', system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 56px 32px 96px;
+    }
+
+    /* ── Header ────────────────────────────────────────── */
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 12px;
+    }
+    .eyebrow::before {
+      content: ""; width: 24px; height: 1px; background: var(--gold);
+    }
+
+    h1 {
+      font-family: 'DM Serif Display', serif;
+      font-weight: 400;
+      font-size: 38px;
+      line-height: 1.1;
+      letter-spacing: -0.01em;
+      margin: 0 0 10px;
+      color: var(--ink);
+    }
+    .lede {
+      max-width: 720px;
+      color: var(--ink-2);
+      font-size: 16px;
+      line-height: 1.6;
+      margin: 0 0 40px;
+    }
+
+    /* ── Storage legend ────────────────────────────────── */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 32px;
+    }
+    .legend-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .legend-pill .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+    }
+    .dot-fs { background: #f59e0b; }
+    .dot-ls { background: #6366f1; }
+    .dot-both { background: #2f6f5e; }
+
+    /* ── Section header ───────────────────────────────── */
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin: 56px 0 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .section-head h2 {
+      font-family: 'DM Serif Display', serif;
+      font-weight: 400;
+      font-size: 24px;
+      margin: 0;
+      color: var(--ink);
+    }
+    .section-head .count {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: var(--muted);
+      margin-left: auto;
+    }
+
+    /* ── Mermaid diagram ──────────────────────────────── */
+    .erd-wrap {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 28px;
+      overflow-x: auto;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+    }
+    .mermaid {
+      font-family: 'Outfit', sans-serif !important;
+      font-size: 13px;
+    }
+
+    /* ── Entity cards (alternate text view) ───────────── */
+    .entities {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 18px;
+      margin-top: 12px;
+    }
+    .entity {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 0;
+      overflow: hidden;
+      transition: all 0.2s;
+    }
+    .entity:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px -2px rgba(0,0,0,0.06);
+    }
+    .entity-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--primary-soft);
+    }
+    .entity-head .swatch {
+      width: 10px; height: 10px; border-radius: 3px;
+    }
+    .entity-head .name {
+      font-weight: 600;
+      font-size: 15px;
+      color: var(--ink);
+    }
+    .entity-head .storage {
+      margin-left: auto;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--ink-2);
+      background: white;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+    }
+    .entity-body { padding: 4px 0; }
+    .field {
+      display: grid;
+      grid-template-columns: 12px 1fr auto;
+      gap: 10px;
+      align-items: center;
+      padding: 7px 18px;
+      font-size: 13px;
+    }
+    .field:hover { background: var(--line-soft); }
+    .field .key {
+      width: 6px; height: 6px; border-radius: 50%;
+      margin-left: 3px;
+    }
+    .key-pk { background: var(--gold); }
+    .key-fk { background: var(--indigo); }
+    .key-idx { background: var(--emerald); }
+    .field .name { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: var(--ink); }
+    .field .type {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .b-pk { background: #fdf3da; color: #8a6a1f; }
+    .b-fk { background: #e4e6fb; color: #3f45b0; }
+    .b-arr { background: #dceae4; color: #1c4a3c; }
+
+    /* ── Relationship table ───────────────────────────── */
+    .rel-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .rel-table th, .rel-table td {
+      text-align: left;
+      padding: 12px 16px;
+      font-size: 13.5px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .rel-table th {
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: var(--line-soft);
+    }
+    .rel-table tr:last-child td { border-bottom: none; }
+    .rel-table code {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: var(--ink);
+      background: var(--line-soft);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    /* ── Footer ───────────────────────────────────────── */
+    .footnote {
+      margin-top: 56px;
+      padding-top: 24px;
+      border-top: 1px solid var(--line);
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    @media (max-width: 720px) {
+      .page { padding: 32px 20px 64px; }
+      h1 { font-size: 30px; }
+      .erd-wrap { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+
+    <span class="eyebrow">Aguru Attar MY · Reference</span>
+    <h1>Data Model &amp; Entity Relationships</h1>
+    <p class="lede">
+      Eight entities back the inventory app — five top-level collections, two embedded
+      sub-records, and a single settings document. Each one lives in either <strong>Cloud
+      Firestore</strong> (when configured) or <strong>LocalStorage</strong> (default offline mode).
+      Below: a visual ERD, per-entity field tables, and the relationships that hold them together.
+    </p>
+
+    <div class="legend">
+      <span class="legend-pill"><span class="dot dot-fs"></span>Firestore collection</span>
+      <span class="legend-pill"><span class="dot dot-ls"></span>LocalStorage key</span>
+      <span class="legend-pill"><span class="dot dot-both"></span>Mirrored to both</span>
+    </div>
+
+    <!-- ───────────────── ERD Diagram ───────────────── -->
+    <section>
+      <div class="section-head">
+        <h2>Entity Relationship Diagram</h2>
+        <span class="count">8 entities · 4 relations</span>
+      </div>
+      <div class="erd-wrap">
+        <pre class="mermaid">
+erDiagram
+    MASTER_ATTAR ||--o{ PRODUCT_VARIANT : "has many"
+    MASTER_ATTAR ||--o| PROFILE : "1:1 by name"
+    RESTOCK_LOG ||--o{ RESTOCK_ITEM : "embeds"
+    RESTOCK_ITEM }o--|| PRODUCT_VARIANT : "refers to (denormalized)"
+
+    MASTER_ATTAR {
+        string id PK
+        string name
+        string collection
+    }
+
+    PRODUCT_VARIANT {
+        string id PK
+        string masterId FK
+        string name
+        string size
+        string collection
+        string bottleType
+        number prevStock
+        number buy
+        number sold
+        number personal
+        number costPriceMYR
+        number unitPriceUSD
+        number retailPriceMYR
+    }
+
+    PROFILE {
+        string name PK
+        string family
+        string_array top
+        string_array heart
+        string_array base
+        string longevity
+        string projection
+        string season
+        string description
+        string_array images
+    }
+
+    RESTOCK_LOG {
+        string id PK
+        date date
+        number exchangeRate
+        number discountPercent
+        number originalTotalUSD
+        number discountUSD
+        number discountedTotalUSD
+        number originalTotalMYR
+        number discountedTotalMYR
+    }
+
+    RESTOCK_ITEM {
+        string variantId FK
+        string name
+        string size
+        string collection
+        number price
+        number qty
+        string bottleType
+    }
+
+    TRANSACTION {
+        string id PK
+        date date
+        string name
+        string size
+        string collection
+        number qty
+        string notes
+    }
+
+    WITHDRAWAL {
+        string id PK
+        date date
+        string name
+        string size
+        string collection
+        number qty
+        string notes
+    }
+
+    SETTINGS {
+        number defaultMarkup
+        string_array bottleTypes
+        string localPasscode
+    }
+        </pre>
+      </div>
+    </section>
+
+    <!-- ───────────────── Entity Cards ───────────────── -->
+    <section>
+      <div class="section-head">
+        <h2>Entities &amp; Fields</h2>
+        <span class="count">click a card to inspect</span>
+      </div>
+      <div class="entities">
+
+        <!-- MASTER_ATTAR -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#c97b3f"></span>
+            <span class="name">MasterAttar</span>
+            <span class="storage">masters / attar_masters</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-pk"></span><span class="name">id</span><span class="badge b-pk">PK</span></div>
+            <div class="field"><span class="key key-idx"></span><span class="name">name</span><span class="type">string</span></div>
+            <div class="field"><span class="key key-idx"></span><span class="name">collection</span><span class="type">string</span></div>
+            <div class="field" style="font-size:11.5px;color:var(--muted);padding-top:4px;">
+              ↳ Joins to Profile by <code>name</code> (logical PK).
+            </div>
+          </div>
+        </article>
+
+        <!-- PRODUCT_VARIANT -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#6366f1"></span>
+            <span class="name">ProductVariant</span>
+            <span class="storage">products / attar_products</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-pk"></span><span class="name">id</span><span class="badge b-pk">PK</span></div>
+            <div class="field"><span class="key key-fk"></span><span class="name">masterId</span><span class="badge b-fk">FK</span></div>
+            <div class="field"><span class="key"></span><span class="name">name</span><span class="type">string · denorm</span></div>
+            <div class="field"><span class="key"></span><span class="name">size</span><span class="type">string (3ml, 6ml)</span></div>
+            <div class="field"><span class="key"></span><span class="name">collection</span><span class="type">string · denorm</span></div>
+            <div class="field"><span class="key"></span><span class="name">bottleType</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">prevStock</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">buy</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">sold</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">personal</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">costPriceMYR</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">unitPriceUSD</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">retailPriceMYR</span><span class="type">number</span></div>
+          </div>
+        </article>
+
+        <!-- PROFILE -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#2f6f5e"></span>
+            <span class="name">Profile</span>
+            <span class="storage">profiles / attar_profiles</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-pk"></span><span class="name">name</span><span class="badge b-pk">PK</span></div>
+            <div class="field"><span class="key"></span><span class="name">family</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">top</span><span class="badge b-arr">array</span></div>
+            <div class="field"><span class="key"></span><span class="name">heart</span><span class="badge b-arr">array</span></div>
+            <div class="field"><span class="key"></span><span class="name">base</span><span class="badge b-arr">array</span></div>
+            <div class="field"><span class="key"></span><span class="name">longevity</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">projection</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">season</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">description</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">images</span><span class="badge b-arr">array</span></div>
+          </div>
+        </article>
+
+        <!-- RESTOCK_LOG -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#b08d4a"></span>
+            <span class="name">RestockLog</span>
+            <span class="storage">restocks / attar_restocks</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-pk"></span><span class="name">id</span><span class="badge b-pk">PK</span></div>
+            <div class="field"><span class="key"></span><span class="name">date</span><span class="type">date</span></div>
+            <div class="field"><span class="key"></span><span class="name">exchangeRate</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">discountPercent</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">originalTotalUSD</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">discountUSD</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">discountedTotalUSD</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">originalTotalMYR</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">discountedTotalMYR</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">items</span><span class="badge b-arr">RestockItem[]</span></div>
+          </div>
+        </article>
+
+        <!-- RESTOCK_ITEM -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#d4a04a"></span>
+            <span class="name">RestockItem</span>
+            <span class="storage">embedded in RestockLog</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-fk"></span><span class="name">variantId</span><span class="badge b-fk">FK</span></div>
+            <div class="field"><span class="key"></span><span class="name">name</span><span class="type">string · denorm</span></div>
+            <div class="field"><span class="key"></span><span class="name">size</span><span class="type">string · denorm</span></div>
+            <div class="field"><span class="key"></span><span class="name">collection</span><span class="type">string · denorm</span></div>
+            <div class="field"><span class="key"></span><span class="name">price</span><span class="type">number (USD)</span></div>
+            <div class="field"><span class="key"></span><span class="name">qty</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">bottleType</span><span class="type">string</span></div>
+          </div>
+        </article>
+
+        <!-- TRANSACTION -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#b06367"></span>
+            <span class="name">Transaction</span>
+            <span class="storage">transactions / attar_transactions</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-pk"></span><span class="name">id</span><span class="badge b-pk">PK</span></div>
+            <div class="field"><span class="key"></span><span class="name">date</span><span class="type">date</span></div>
+            <div class="field"><span class="key"></span><span class="name">name</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">size</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">collection</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">qty</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">notes</span><span class="type">string</span></div>
+            <div class="field" style="font-size:11.5px;color:var(--muted);padding-top:4px;">
+              ↳ No FK to variant — references by name+size.
+            </div>
+          </div>
+        </article>
+
+        <!-- WITHDRAWAL -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#7a8b9c"></span>
+            <span class="name">Withdrawal</span>
+            <span class="storage">withdrawals / attar_withdrawals</span>
+          </header>
+          <div class="entity-body">
+            <div class="field"><span class="key key-pk"></span><span class="name">id</span><span class="badge b-pk">PK</span></div>
+            <div class="field"><span class="key"></span><span class="name">date</span><span class="type">date</span></div>
+            <div class="field"><span class="key"></span><span class="name">name</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">size</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">collection</span><span class="type">string</span></div>
+            <div class="field"><span class="key"></span><span class="name">qty</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">notes</span><span class="type">string</span></div>
+            <div class="field" style="font-size:11.5px;color:var(--muted);padding-top:4px;">
+              ↳ Personal-use pulls. No FK — same shape as Transaction.
+            </div>
+          </div>
+        </article>
+
+        <!-- SETTINGS -->
+        <article class="entity">
+          <header class="entity-head">
+            <span class="swatch" style="background:#3a4256"></span>
+            <span class="name">Settings</span>
+            <span class="storage">settings/general · attar_settings</span>
+          </header>
+          <div class="entity-body">
+            <div class="field" style="font-size:11.5px;color:var(--muted);">single document, no PK</div>
+            <div class="field"><span class="key"></span><span class="name">defaultMarkup</span><span class="type">number</span></div>
+            <div class="field"><span class="key"></span><span class="name">bottleTypes</span><span class="badge b-arr">array</span></div>
+            <div class="field"><span class="key"></span><span class="name">localPasscode</span><span class="type">string</span></div>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- ───────────────── Relationship table ───────────────── -->
+    <section>
+      <div class="section-head">
+        <h2>Relationships</h2>
+        <span class="count">cardinality &amp; referential style</span>
+      </div>
+      <table class="rel-table">
+        <thead>
+          <tr>
+            <th>From</th>
+            <th>Cardinality</th>
+            <th>To</th>
+            <th>How</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>MasterAttar</code></td>
+            <td>1 → N</td>
+            <td><code>ProductVariant</code></td>
+            <td>FK <code>masterId</code> on variant → <code>id</code> on master</td>
+          </tr>
+          <tr>
+            <td><code>MasterAttar</code></td>
+            <td>1 → 0..1</td>
+            <td><code>Profile</code></td>
+            <td>Logical join on <code>name</code> — both keyed by attar name (no FK)</td>
+          </tr>
+          <tr>
+            <td><code>RestockLog</code></td>
+            <td>1 → N</td>
+            <td><code>RestockItem</code></td>
+            <td>Embedded array <code>items[]</code> on the log document</td>
+          </tr>
+          <tr>
+            <td><code>RestockItem</code></td>
+            <td>N → 1</td>
+            <td><code>ProductVariant</code></td>
+            <td>FK <code>variantId</code>, with name/size/collection denormalized for snapshot</td>
+          </tr>
+          <tr>
+            <td><code>Transaction</code></td>
+            <td>—</td>
+            <td><code>ProductVariant</code></td>
+            <td>Loose reference by <code>name + size</code> (no FK)</td>
+          </tr>
+          <tr>
+            <td><code>Withdrawal</code></td>
+            <td>—</td>
+            <td><code>ProductVariant</code></td>
+            <td>Loose reference by <code>name + size</code> (no FK)</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <p class="footnote">
+      Storage: every entity has a Firestore collection of the same name and a LocalStorage
+      key prefixed with <code>attar_</code>. The app starts in local-only mode and switches
+      to cloud sync once Firebase credentials are configured. Settings is a single Firestore
+      document (<code>settings/general</code>) plus its own LocalStorage key.
+    </p>
+
+  </main>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'base',
+      themeVariables: {
+        primaryColor: '#f5e6d4',
+        primaryTextColor: '#14171e',
+        primaryBorderColor: '#c97b3f',
+        lineColor: '#7c7a72',
+        secondaryColor: '#fafafa',
+        tertiaryColor: '#ffffff',
+        fontFamily: 'Outfit, sans-serif',
+        fontSize: '13px'
+      },
+      er: {
+        diagramPadding: 18,
+        entityPadding: 12,
+        stroke: '#c97b3f',
+        fill: '#f5e6d4',
+        textColor: '#14171e'
+      }
+    });
+  </script>
+</body>
+</html>
