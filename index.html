@@ -453,6 +453,13 @@
             <label class="form-label">Messaging Sender ID (Optional)</label>
             <input type="text" id="fb-messagingsenderid" class="form-input" placeholder="123456789">
           </div>
+        <div style="display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; align-items: center;">
+          <button type="button" class="btn btn-secondary" id="firebase-export-btn" style="font-size: 13px; padding: 8px 16px;">📤 Export Config (JSON)</button>
+          <label for="firebase-import-file" class="btn btn-secondary" style="font-size: 13px; padding: 8px 16px; margin: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">
+            📥 Import Config (JSON)
+          </label>
+          <input type="file" id="firebase-import-file" accept=".json" style="display: none;">
+          <button type="button" class="btn btn-secondary" id="firebase-paste-btn" style="font-size: 13px; padding: 8px 16px;">📋 Paste Web Snippet</button>
         </div>
 
         <div style="margin-bottom: 25px;">
@@ -573,6 +580,15 @@
             <input type="password" id="settings-local-passcode" class="form-input" placeholder="Enter new passcode">
           </div>
           <button type="button" class="btn" id="settings-save-passcode-btn" style="height: var(--input-height);">Save Passcode</button>
+        </div>
+
+        <!-- Database Reconciliation Panel -->
+        <h3 class="settings-section-title">4a. Database Reconciliation</h3>
+        <p style="font-size: 13px; color: var(--color-text-muted); margin-bottom: 15px;">
+          Force a strict verification and reconciliation of the products list with all historical restocking logs, transactions, and withdrawals. This will automatically re-calculate stock counters and fix any discrepancies.
+        </p>
+        <div style="margin-bottom: 30px;">
+          <button type="button" class="btn btn-primary" id="settings-reconcile-btn">🔄 Force Strict Reconciliation</button>
         </div>
 
         <!-- Danger Zone Reset -->
@@ -880,6 +896,26 @@
               <button type="submit" class="btn btn-primary" id="restock-detail-edit-save" style="padding: 8px 20px;">Save Changes</button>
             </div>
           </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 9. FIREBASE CONFIG PASTE MODAL -->
+  <div class="modal" id="firebase-paste-modal">
+    <div class="modal-content" style="max-width: 500px;">
+      <div class="modal-header">
+        <h2 class="modal-title">Paste Firebase Web Snippet</h2>
+        <button type="button" class="modal-close" id="firebase-paste-close">×</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 13px; color: var(--color-text-normal); margin-bottom: 12px; line-height: 1.5;">
+          Paste the Firebase configuration object or SDK snippet copied from your Firebase Console settings:
+        </p>
+        <textarea id="firebase-paste-textarea" class="form-input" style="height: 180px; font-family: monospace; font-size: 12px; margin-bottom: 15px; width: 100%; box-sizing: border-box;" placeholder='const firebaseConfig = {&#10;  apiKey: "...",&#10;  authDomain: "...",&#10;  projectId: "...",&#10;  ...&#10;};'></textarea>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 15px;">
+          <button type="button" class="btn btn-secondary" id="firebase-paste-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="firebase-paste-apply">Apply & Fill</button>
         </div>
       </div>
     </div>

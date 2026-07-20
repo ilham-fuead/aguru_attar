@@ -111,10 +111,10 @@ function switchTab(tabId) {
 }
 
 // --- Data Loading & Syncing ---
-// SCHEMA_VERSION comes from data.js (currently "v6").
+// SCHEMA_VERSION comes from data.js (currently "v7").
 // Bumping it forces a re-seed of local data; migration logic in migrateV5toV6
 // runs once on the transition to upgrade the v5 shape in-place.
-const SCHEMA_VERSION = window.SCHEMA_VERSION || "v6";
+const SCHEMA_VERSION = window.SCHEMA_VERSION || "v7";
 const LS_VERSION_KEY = "attar_schema_version";
 
 function migrateV5toV6() {
@@ -265,6 +265,12 @@ function loadData() {
     loadLocalDataRaw();
     try {
       migrateV5toV6();
+      if (currentLocal === "v6") {
+        console.log("[schema] Upgrading v6 to v7: Zeroing out openingStock to establish single source of truth...");
+        state.products.forEach(p => {
+          p.openingStock = 0;
+        });
+      }
     } catch (e) {
       console.error("[schema] Migration failed; falling back to fresh seed.", e);
       // Hard reset path — wipe and re-seed
@@ -360,6 +366,38 @@ function setupFirebaseSync() {
     }
   };
 
+  let isProductsLoaded = false;
+  let isBusinessLoaded = false;
+  let hasCheckedMigration = false;
+
+  const checkAndMigrateCloud = async () => {
+    if (hasCheckedMigration) return;
+    if (isProductsLoaded && isBusinessLoaded) {
+      if (state.settingsBusiness.schemaVersion !== "v7") {
+        hasCheckedMigration = true;
+        console.log("[schema] Cloud database is below v7. Performing Firestore migration...");
+        try {
+          // Zero out openingStock for all products in state and save to Firestore
+          for (const p of state.products) {
+            p.openingStock = 0;
+            await firebaseService.saveProduct(p);
+          }
+          // Set business settings schema version to v7 and save to Firestore
+          state.settingsBusiness.schemaVersion = "v7";
+          await firebaseService.saveSettingsBusiness(state.settingsBusiness);
+          console.log("[schema] Firestore migration to v7 completed successfully.");
+          alert("Cloud Database successfully migrated to v7 (Single Source of Truth)!");
+          
+          recalculateAllProducts();
+          renderActiveTab();
+        } catch (err) {
+          console.error("Cloud database migration failed:", err);
+          hasCheckedMigration = false;
+        }
+      }
+    }
+  };
+
   // Sync Collections
   const unsubCollections = firebaseService.syncCollections((cloud) => {
     state.collections = cloud.length ? cloud : [...window.DEFAULT_COLLECTIONS];
@@ -381,6 +419,8 @@ function setupFirebaseSync() {
   // Sync Products
   const unsubProducts = firebaseService.syncProducts((cloudProducts) => {
     state.products = cloudProducts;
+    isProductsLoaded = true;
+    checkAndMigrateCloud();
     recalculateAllProducts();
     refreshRestockSelectors();
     renderActiveTab();
@@ -389,8 +429,18 @@ function setupFirebaseSync() {
   firebaseUnsubscribes.push(unsubProducts);
 
   // Sync Masters
+  let hasCheckedBootstrap = false;
   const unsubMasters = firebaseService.syncMasters((cloudMasters) => {
     state.masters = cloudMasters;
+    
+    // Check for bootstrap once when we get the first snapshot response from the server
+    if (!hasCheckedBootstrap) {
+      hasCheckedBootstrap = true;
+      if (cloudMasters.length === 0) {
+        bootstrapCloudDefaultsOnce();
+      }
+    }
+
     if (activeTab === "release-management") renderReleaseManagement();
     refreshRestockSelectors();
     renderActiveTab();
@@ -441,42 +491,43 @@ function setupFirebaseSync() {
     }
     const m = document.getElementById("settings-default-markup");
     if (m) m.value = state.settingsBusiness.defaultMarkup;
+
+    isBusinessLoaded = true;
+    checkAndMigrateCloud();
   }, (err) => handleSyncError("settings/business", err));
   firebaseUnsubscribes.push(unsubBusiness);
 
+  // Sync Settings Catalog
   const unsubCatalog = firebaseService.syncSettingsCatalog((cloud) => {
     if (cloud && Object.keys(cloud).length) state.settingsCatalog = { ...state.settingsCatalog, ...cloud };
     else firebaseService.saveSettingsCatalog(state.settingsCatalog);
   }, (err) => handleSyncError("settings/catalog", err));
   firebaseUnsubscribes.push(unsubCatalog);
 
+  // Sync Settings Auth
   const unsubAuth = firebaseService.syncSettingsAuth((cloud) => {
     if (cloud && Object.keys(cloud).length) state.settingsAuth = { ...state.settingsAuth, ...cloud };
     else firebaseService.saveSettingsAuth(state.settingsAuth);
   }, (err) => handleSyncError("settings/auth", err));
   firebaseUnsubscribes.push(unsubAuth);
-
-  // One-time bootstrap of master data on a brand-new (empty) cloud database
-  bootstrapCloudDefaultsOnce();
 }
 
 async function bootstrapCloudDefaultsOnce() {
   // If we have no masters yet in cloud, push the whole seed dataset once.
   // We use a small LS flag to avoid re-seeding on every reload.
-  if (localStorage.getItem("attar_bootstrap_v6") === "done") return;
+  if (localStorage.getItem("attar_bootstrap_v7") === "done") return;
   try {
-    if (state.masters.length === 0) {
-      window.DEFAULT_ATTAR_MASTERS.forEach(m => firebaseService.saveMaster(m));
-      window.DEFAULT_COLLECTIONS.forEach(c => firebaseService.saveCollection(c));
-      window.DEFAULT_BOTTLE_TYPES.forEach(b => firebaseService.saveBottleType(b));
-      window.DEFAULT_RESTOCK_LOGS.forEach(log => firebaseService.saveRestockLogDirect(log));
-      window.DEFAULT_ATTAR_PRODUCTS.forEach(p => firebaseService.saveProduct(p));
-      Object.entries(window.DEFAULT_ATTAR_PROFILES).forEach(([masterId, prof]) => {
-        firebaseService.saveProfile(masterId, prof);
-      });
-      localStorage.setItem("attar_bootstrap_v6", "done");
-      console.log("[bootstrap] Cloud defaults seeded.");
-    }
+    console.log("[bootstrap] Firestore is empty. Bootstrapping defaults...");
+    window.DEFAULT_ATTAR_MASTERS.forEach(m => firebaseService.saveMaster(m));
+    window.DEFAULT_COLLECTIONS.forEach(c => firebaseService.saveCollection(c));
+    window.DEFAULT_BOTTLE_TYPES.forEach(b => firebaseService.saveBottleType(b));
+    window.DEFAULT_RESTOCK_LOGS.forEach(log => firebaseService.saveRestockLogDirect(log));
+    window.DEFAULT_ATTAR_PRODUCTS.forEach(p => firebaseService.saveProduct(p));
+    Object.entries(window.DEFAULT_ATTAR_PROFILES).forEach(([masterId, prof]) => {
+      firebaseService.saveProfile(masterId, prof);
+    });
+    localStorage.setItem("attar_bootstrap_v7", "done");
+    console.log("[bootstrap] Cloud defaults seeded.");
   } catch (e) {
     console.error("Cloud bootstrap failed:", e);
   }
@@ -2145,6 +2196,123 @@ function initSettingsPanel() {
     } catch(e) {}
   }
 
+  // Firebase Config Export
+  const exportFbBtn = document.getElementById("firebase-export-btn");
+  if (exportFbBtn) {
+    exportFbBtn.addEventListener("click", () => {
+      const config = {
+        apiKey: document.getElementById("fb-apikey").value.trim(),
+        authDomain: document.getElementById("fb-authdomain").value.trim(),
+        projectId: document.getElementById("fb-projectid").value.trim(),
+        storageBucket: document.getElementById("fb-storagebucket").value.trim(),
+        messagingSenderId: document.getElementById("fb-messagingsenderid").value.trim(),
+        appId: document.getElementById("fb-appid").value.trim()
+      };
+      if (!config.apiKey || !config.projectId || !config.appId) {
+        alert("Please enter at least API Key, Project ID, and App ID to export.");
+        return;
+      }
+      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(config, null, 2));
+      const downloadAnchor = document.createElement('a');
+      downloadAnchor.setAttribute("href", dataStr);
+      downloadAnchor.setAttribute("download", `firebase-config-${config.projectId}.json`);
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+    });
+  }
+
+  // Firebase Config Import File
+  const importFbFile = document.getElementById("firebase-import-file");
+  if (importFbFile) {
+    importFbFile.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const data = JSON.parse(evt.target.result);
+          document.getElementById("fb-apikey").value = data.apiKey || "";
+          document.getElementById("fb-authdomain").value = data.authDomain || "";
+          document.getElementById("fb-projectid").value = data.projectId || "";
+          document.getElementById("fb-storagebucket").value = data.storageBucket || "";
+          document.getElementById("fb-messagingsenderid").value = data.messagingSenderId || "";
+          document.getElementById("fb-appid").value = data.appId || "";
+          alert("Firebase configuration loaded from JSON! Click 'Connect Cloud Sync' to apply.");
+        } catch (err) {
+          alert("Invalid JSON format in configuration file.");
+        }
+      };
+      reader.readAsText(file);
+      importFbFile.value = ""; // Reset file selector
+    });
+  }
+
+  // Firebase Config Paste Web Snippet
+  const pasteFbBtn = document.getElementById("firebase-paste-btn");
+  const pasteModal = document.getElementById("firebase-paste-modal");
+  const pasteClose = document.getElementById("firebase-paste-close");
+  const pasteCancel = document.getElementById("firebase-paste-cancel");
+  const pasteApply = document.getElementById("firebase-paste-apply");
+  const pasteTextarea = document.getElementById("firebase-paste-textarea");
+
+  if (pasteFbBtn && pasteModal) {
+    pasteFbBtn.addEventListener("click", () => {
+      pasteTextarea.value = "";
+      pasteModal.classList.add("active");
+    });
+  }
+
+  const closePasteModal = () => {
+    if (pasteModal) pasteModal.classList.remove("active");
+  };
+
+  if (pasteClose) pasteClose.addEventListener("click", closePasteModal);
+  if (pasteCancel) pasteCancel.addEventListener("click", closePasteModal);
+  
+  if (pasteModal) {
+    pasteModal.addEventListener("click", (e) => {
+      if (e.target === pasteModal) {
+        closePasteModal();
+      }
+    });
+  }
+
+  if (pasteApply) {
+    pasteApply.addEventListener("click", () => {
+      const text = pasteTextarea.value;
+      const extractKey = (key) => {
+        const regex = new RegExp(`['"]?${key}['"]?\\s*:\\s*['"]([^'"]+)['"]`);
+        const match = text.match(regex);
+        return match ? match[1] : "";
+      };
+      
+      const config = {
+        apiKey: extractKey("apiKey"),
+        authDomain: extractKey("authDomain"),
+        projectId: extractKey("projectId"),
+        storageBucket: extractKey("storageBucket"),
+        messagingSenderId: extractKey("messagingSenderId"),
+        appId: extractKey("appId")
+      };
+
+      if (config.apiKey && config.projectId) {
+        document.getElementById("fb-apikey").value = config.apiKey;
+        document.getElementById("fb-authdomain").value = config.authDomain;
+        document.getElementById("fb-projectid").value = config.projectId;
+        document.getElementById("fb-storagebucket").value = config.storageBucket;
+        document.getElementById("fb-messagingsenderid").value = config.messagingSenderId;
+        document.getElementById("fb-appid").value = config.appId;
+        
+        alert("Firebase config successfully parsed and populated! Click 'Connect Cloud Sync' to apply.");
+        closePasteModal();
+      } else {
+        alert("Could not parse a valid Firebase configuration. Make sure you paste the complete SDK configuration object containing at least apiKey and projectId.");
+      }
+    });
+  }
+
   // Default retail markup change handler
   const markupInput = document.getElementById("settings-default-markup");
   if (markupInput) {
@@ -2216,6 +2384,14 @@ function initSettingsPanel() {
   if (savePasscodeBtn) {
     savePasscodeBtn.addEventListener("click", () => {
       saveLocalPasscode();
+    });
+  }
+
+  // Database Reconciliation button handler
+  const reconcileBtn = document.getElementById("settings-reconcile-btn");
+  if (reconcileBtn) {
+    reconcileBtn.addEventListener("click", () => {
+      settingsReconcileDatabase();
     });
   }
 
@@ -2890,7 +3066,11 @@ async function deleteLogEntry(id, type) {
           for (const it of log.items) {
             const key = it.name.toLowerCase() + "|||" + it.size;
             if (!activeVariants.has(key)) {
-              await firebaseService.deleteProduct({ name: it.name, size: it.size });
+              try {
+                await firebaseService.deleteProduct({ id: it.variantId });
+              } catch (prodErr) {
+                console.warn(`Could not delete orphan product variant ${it.name} (${it.size}) from Firestore:`, prodErr);
+              }
             }
           }
         }
@@ -3488,4 +3668,181 @@ async function deleteVariant(variantId) {
     alert("Variant SKU deleted.");
     renderSelectedMasterDetails(variant.masterId);
   }
+}
+
+async function settingsReconcileDatabase() {
+  if (!confirm("Are you sure you want to force strict database reconciliation?\n\nThis will:\n1. Re-sum all historical restock logs, transactions, and withdrawals.\n2. Locate and restore any missing product variants or masters referenced in logs.\n3. Recalculate all unit costs, retail prices, and in-stock counts.\n4. Write the corrected database back to your storage.")) {
+    return;
+  }
+
+  // Zero out all openingStock before reconciliation to establish log-based single source of truth
+  state.products.forEach(p => {
+    p.openingStock = 0;
+  });
+
+  let createdMasters = 0;
+  let createdVariants = 0;
+  let negativeCorrections = 0;
+
+  // 1. Gather all unique (name, size) combinations from logs
+  const referencedVariants = new Map();
+
+  // Scan restock logs
+  (state.restockLogs || []).forEach(log => {
+    (log.items || []).forEach(item => {
+      if (!item.name || !item.size) return;
+      const key = `${item.name.toLowerCase()}|${item.size.toLowerCase()}`;
+      if (!referencedVariants.has(key)) {
+        referencedVariants.set(key, {
+          name: item.name,
+          size: item.size,
+          collection: item.collection || "Heritage Line",
+          priceUSD: Number(item.price) || 0
+        });
+      }
+    });
+  });
+
+  // Scan transactions (sales)
+  (state.transactions || []).forEach(tx => {
+    if (!tx.name || !tx.size) return;
+    const key = `${tx.name.toLowerCase()}|${tx.size.toLowerCase()}`;
+    if (!referencedVariants.has(key)) {
+      referencedVariants.set(key, {
+        name: tx.name,
+        size: tx.size,
+        collection: "Heritage Line",
+        priceUSD: 0
+      });
+    }
+  });
+
+  // Scan withdrawals (personal)
+  (state.withdrawals || []).forEach(wd => {
+    if (!wd.name || !wd.size) return;
+    const key = `${wd.name.toLowerCase()}|${wd.size.toLowerCase()}`;
+    if (!referencedVariants.has(key)) {
+      referencedVariants.set(key, {
+        name: wd.name,
+        size: wd.size,
+        collection: "Heritage Line",
+        priceUSD: 0
+      });
+    }
+  });
+
+  // 2. Ensure each referenced variant exists
+  for (const [key, info] of referencedVariants.entries()) {
+    let p = state.products.find(prod => 
+      prod.name.toLowerCase() === info.name.toLowerCase() && 
+      prod.size.toLowerCase() === info.size.toLowerCase()
+    );
+
+    if (!p) {
+      // Find or create Master
+      let master = state.masters.find(m => m.name.toLowerCase() === info.name.toLowerCase());
+      if (!master) {
+        const masterId = "mst_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5);
+        let collectionId = "heritage-line";
+        const coll = state.collections.find(c => c.name.toLowerCase() === info.collection.toLowerCase());
+        if (coll) {
+          collectionId = coll.id;
+        } else if (state.collections.length > 0) {
+          collectionId = state.collections[0].id;
+        }
+
+        master = {
+          id: masterId,
+          name: info.name,
+          collectionId: collectionId,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          createdBy: "reconciliation",
+          updatedBy: "reconciliation"
+        };
+        state.masters.push(master);
+        createdMasters++;
+
+        if (!state.profiles[masterId]) {
+          state.profiles[masterId] = {
+            family: "TBD",
+            top: [],
+            heart: [],
+            base: [],
+            longevity: "Moderate",
+            projection: "Moderate",
+            season: "All Seasons",
+            description: "Automatically created during strict database reconciliation.",
+            images: []
+          };
+        }
+      }
+
+      // Create Product Variant
+      const variantId = "prod_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5);
+      let bottleTypeId = "classic";
+      if (state.bottleTypes && state.bottleTypes.length > 0) {
+        bottleTypeId = state.bottleTypes[0].id;
+      }
+
+      p = {
+        id: variantId,
+        masterId: master.id,
+        name: master.name,
+        size: info.size,
+        collectionId: master.collectionId,
+        bottleTypeId: bottleTypeId,
+        openingStock: 0,
+        costPriceMYR: 0,
+        unitPriceUSD: info.priceUSD,
+        retailPriceMYR: Math.round((info.priceUSD / 0.2042339473 * 1.4) * 100) / 100,
+        discountPriceMYR: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        createdBy: "reconciliation",
+        updatedBy: "reconciliation",
+        deletedAt: null
+      };
+      state.products.push(p);
+      createdVariants++;
+    }
+  }
+
+  // 3. Recalculate stock and fix deficiencies
+  recalculateAllProducts();
+
+  state.products.forEach(p => {
+    if (p.inStock < 0) {
+      const deficiency = Math.abs(p.inStock);
+      p.openingStock = (p.openingStock || 0) + deficiency;
+      negativeCorrections++;
+    }
+  });
+
+  recalculateAllProducts();
+
+  // 4. Save and Sync everything
+  if (firebaseService.active) {
+    try {
+      for (const m of state.masters) {
+        await firebaseService.saveMaster(m);
+      }
+      for (const p of state.products) {
+        await firebaseService.saveProduct(p);
+      }
+      for (const [id, prof] of Object.entries(state.profiles)) {
+        await firebaseService.saveProfile(id, prof);
+      }
+    } catch (e) {
+      console.error("Firebase reconciliation sync failed:", e);
+      alert("Failed to sync reconciliation to Firebase Cloud. Local state updated.");
+    }
+  } else {
+    localStorage.setItem("attar_masters", JSON.stringify(state.masters));
+    localStorage.setItem("attar_products", JSON.stringify(state.products));
+    localStorage.setItem("attar_profiles", JSON.stringify(state.profiles));
+  }
+
+  renderActiveTab();
+  alert(`Strict Reconciliation Complete!\n\n- Masters Verified/Created: ${createdMasters} new\n- Product Variants Verified/Created: ${createdVariants} new\n- Negative Stock Corrections (Adjusted Opening Stock): ${negativeCorrections} variants\n- Database successfully recalculated and saved!`);
 }
